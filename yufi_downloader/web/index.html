@@ -283,6 +283,20 @@
       font-size: 11.5px;
     }
 
+    .toggle-chip-nav {
+      height: 26px;
+      padding: 0 8px;
+      border-radius: 7px;
+      font-size: 11.5px;
+      gap: 4px;
+    }
+
+    .toggle-chip-nav .check-dot {
+      width: 12px;
+      height: 12px;
+      font-size: 9.5px;
+    }
+
     .btn-active-pill {
       background: rgba(58, 128, 255, 0.68);
       border-color: rgba(190, 220, 255, 0.90);
@@ -310,6 +324,7 @@
       border-color: rgba(91, 227, 140, 0.72);
       background: rgba(24, 62, 44, 0.56);
       color: #dfffe9;
+      cursor: pointer;
     }
 
     .glass-input.captured {
@@ -868,8 +883,13 @@
           <button class="btn btn-icon" id="btn-nav-reload" title="刷新">↻</button>
           <button class="btn btn-nav" id="btn-nav-newsite">百合会新站</button>
           <button class="btn btn-nav" id="btn-nav-forum">百合会论坛</button>
+          <label class="toggle-chip toggle-chip-nav" id="chip-auto-fill" title="勾选后，浏览到可下载的小说目录或论坛帖子时自动替换下方 URL 输入框">
+            <input type="checkbox" id="chk-auto-fill" />
+            <span class="check-dot"></span>
+            <span>自动识别填充</span>
+          </label>
         </div>
-        <div class="page-detect-badge" id="page-detect-badge">浏览中：点开任意小说目录或论坛帖子将自动填入下方链接</div>
+        <div class="page-detect-badge" id="page-detect-badge">浏览中：点开小说目录或论坛帖子可识别链接</div>
         <button class="btn btn-nav" id="btn-close-browser">收起浏览</button>
       </div>
 
@@ -963,7 +983,7 @@
         <div class="help-section">
           <div class="help-section-title">使用说明</div>
           <ul class="help-list">
-            <li><b>边逛边下</b>：点击「内置浏览」会在窗口上方展开内置网页，同时底部输入框、按钮与状态栏始终保留；浏览到小说目录页或论坛帖子时自动填入链接，也可以随时手动粘贴链接。</li>
+            <li><b>边逛边下</b>：点击「内置浏览」会在窗口上方展开内置网页，同时底部输入框、按钮与状态栏始终保留；勾选「自动识别填充」后浏览到小说目录页或论坛帖子会自动替换下方链接（未勾选时也可点绿色识别条手动填入或手动粘贴）。</li>
             <li><b>论坛登录</b>：点击「内置网页登录」直接在上方百合会官方页面登录，软件不保存任何明文密码，登录态自动持久化（未登录直接点下载也会自动展开登录页并续传）。</li>
             <li><b>不识别目录</b>：默认从作者前 3 篇发言识别目录以精确分章；若被非目录链接误导导致漏章，勾选此项直接按作者全部楼层抓取。</li>
             <li><b>新站下载</b>：新站小说无需登录，直接浏览或粘贴含 <code class="url-code">novel/编号</code> 的目录页链接即可高速并发下载。</li>
@@ -1007,6 +1027,8 @@
       taskRunning: false,
       logOpen: false,
       logLines: [],
+      lastDetectedUrl: "",
+      lastDetectedKind: "",
       activeConfirmId: null,
     };
 
@@ -1126,6 +1148,7 @@
         skip_toc_detection: $("chk-skip-toc").checked,
         output_txt: $("chk-txt").checked,
         output_epub: $("chk-epub").checked,
+        auto_fill_url: $("chk-auto-fill").checked,
         save_dir: state.saveDir,
       });
     }
@@ -1214,16 +1237,25 @@
           const badge = $("page-detect-badge");
           if (ev.downloadable && ev.url) {
             const label = ev.kind === "new_site" ? "新站小说" : "论坛帖子";
+            state.lastDetectedUrl = ev.url;
+            state.lastDetectedKind = ev.kind || "";
             badge.classList.add("ready");
-            badge.textContent = `● 已识别${label}，已自动填入下方链接`;
-            badge.title = ev.url;
-            const urlInput = $("input-url");
-            urlInput.value = ev.url;
-            urlInput.classList.add("captured");
-            setTimeout(() => urlInput.classList.remove("captured"), 900);
+            if ($("chk-auto-fill").checked) {
+              badge.textContent = `● 已识别${label}，已自动填入下方链接`;
+              badge.title = ev.url;
+              const urlInput = $("input-url");
+              urlInput.value = ev.url;
+              urlInput.classList.add("captured");
+              setTimeout(() => urlInput.classList.remove("captured"), 900);
+            } else {
+              badge.textContent = `● 已识别${label}：${ev.url}`;
+              badge.title = `${ev.url}（点击手动填入，或勾选左侧「自动识别填充」）`;
+            }
           } else {
+            state.lastDetectedUrl = "";
+            state.lastDetectedKind = "";
             badge.classList.remove("ready");
-            badge.textContent = ev.url ? `浏览中：${ev.url}` : "浏览中：打开小说目录或论坛帖子后自动填入链接";
+            badge.textContent = ev.url ? `浏览中：${ev.url}` : "浏览中：点开小说目录或论坛帖子可识别链接";
             badge.title = ev.url || "";
           }
           break;
@@ -1284,6 +1316,25 @@
       });
       $("btn-nav-forum").addEventListener("click", async () => {
         await window.pywebview.api.browser_navigate("forum");
+      });
+      $("chk-auto-fill").addEventListener("change", () => {
+        syncChip("chk-auto-fill", "chip-auto-fill");
+        persistPrefs();
+        if ($("chk-auto-fill").checked && state.lastDetectedUrl) {
+          const label = state.lastDetectedKind === "new_site" ? "新站小说" : "论坛帖子";
+          const urlInput = $("input-url");
+          urlInput.value = state.lastDetectedUrl;
+          urlInput.classList.add("captured");
+          setTimeout(() => urlInput.classList.remove("captured"), 900);
+          $("page-detect-badge").textContent = `● 已识别${label}，已自动填入下方链接`;
+        }
+      });
+      $("page-detect-badge").addEventListener("click", () => {
+        if (!state.lastDetectedUrl) return;
+        const urlInput = $("input-url");
+        urlInput.value = state.lastDetectedUrl;
+        urlInput.classList.add("captured");
+        setTimeout(() => urlInput.classList.remove("captured"), 900);
       });
 
       $("btn-logout").addEventListener("click", async () => {
@@ -1420,10 +1471,12 @@
       $("chk-skip-toc").checked = Boolean(data.config.skip_toc_detection);
       $("chk-txt").checked = data.config.output_txt !== undefined ? Boolean(data.config.output_txt) : true;
       $("chk-epub").checked = Boolean(data.config.output_epub);
+      $("chk-auto-fill").checked = Boolean(data.config.auto_fill_url);
 
       syncChip("chk-skip-toc", "chip-skip-toc");
       syncChip("chk-txt", "chip-txt");
       syncChip("chk-epub", "chip-epub");
+      syncChip("chk-auto-fill", "chip-auto-fill");
 
       updateLoginUI();
       updateSaveDirUI();
