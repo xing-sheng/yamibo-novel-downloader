@@ -24,32 +24,47 @@ _SCROLL_RESTORE_JS = r"""
   if (window.__yufiScrollRestoreInstalled) return;
   window.__yufiScrollRestoreInstalled = true;
 
-  var KEY_PREFIX = "__yufi_scroll_v1:";
+  var KEY_PREFIX = "__yufi_scroll_v2:";
+  var isRestoring = false;
+  var userMoved = false;
+
+  function markMoved() { userMoved = true; }
+  window.addEventListener("wheel", markMoved, { passive: true });
+  window.addEventListener("touchmove", markMoved, { passive: true });
+  window.addEventListener("keydown", markMoved, { passive: true });
+  window.addEventListener("mousedown", markMoved, { passive: true });
+
   function curKey() {
     return KEY_PREFIX + location.href;
   }
   function getScrollY() {
-    return Math.round(window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0);
+    var se = document.scrollingElement || document.documentElement;
+    return Math.round(window.scrollY || window.pageYOffset || (se && se.scrollTop) || (document.body && document.body.scrollTop) || 0);
   }
-  function saveScroll() {
+  function saveScroll(force) {
+    if (isRestoring && !force) return;
     try {
-      sessionStorage.setItem(curKey(), String(getScrollY()));
+      var y = getScrollY();
+      if (y > 0 || userMoved) {
+        sessionStorage.setItem(curKey(), String(y));
+      }
     } catch (e) {}
   }
 
   var saveTimer = null;
   window.addEventListener("scroll", function () {
+    if (isRestoring) return;
     if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(saveScroll, 90);
+    saveTimer = setTimeout(function () { saveScroll(false); }, 80);
   }, { passive: true });
 
   document.addEventListener("click", function (ev) {
     var el = ev.target && ev.target.closest ? ev.target.closest("a") : null;
-    if (el && el.href) saveScroll();
+    if (el && el.href) saveScroll(true);
   }, true);
 
-  window.addEventListener("pagehide", saveScroll);
-  window.addEventListener("beforeunload", saveScroll);
+  window.addEventListener("pagehide", function () { saveScroll(false); });
+  window.addEventListener("beforeunload", function () { saveScroll(false); });
 
   function isBackForward() {
     try {
@@ -60,40 +75,61 @@ _SCROLL_RESTORE_JS = r"""
     return false;
   }
 
-  function tryRestoreOnBack() {
-    if (!isBackForward()) return;
-    var raw = null;
-    try {
-      raw = sessionStorage.getItem(curKey());
-    } catch (e) {}
-    var targetY = parseInt(raw || "0", 10);
-    if (!targetY || targetY <= 0) return;
+  function restoreScrollNow(explicitY) {
+    var targetY = typeof explicitY === "number" ? explicitY : 0;
+    if (!targetY) {
+      try {
+        targetY = parseInt(sessionStorage.getItem(curKey()) || "0", 10) || 0;
+      } catch (e) {
+        targetY = 0;
+      }
+    }
+    if (!targetY || targetY <= 0) return false;
 
+    isRestoring = true;
     try {
       if ("scrollRestoration" in history) history.scrollRestoration = "manual";
     } catch (e) {}
 
     var cancelled = false;
-    var stop = function () { cancelled = true; };
-    window.addEventListener("wheel", stop, { passive: true, once: true });
-    window.addEventListener("touchstart", stop, { passive: true, once: true });
-    window.addEventListener("mousedown", stop, { passive: true, once: true });
-    window.addEventListener("keydown", stop, { passive: true, once: true });
+    var finish = function () {
+      cancelled = true;
+      isRestoring = false;
+    };
+    window.addEventListener("wheel", finish, { passive: true, once: true });
+    window.addEventListener("touchstart", finish, { passive: true, once: true });
+    window.addEventListener("mousedown", finish, { passive: true, once: true });
+    window.addEventListener("keydown", finish, { passive: true, once: true });
 
     var apply = function () {
       if (cancelled) return;
+      var se = document.scrollingElement || document.documentElement;
       window.scrollTo(0, targetY);
+      if (se) se.scrollTop = targetY;
+      if (document.body) document.body.scrollTop = targetY;
     };
+
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", apply, { once: true });
     } else {
       apply();
     }
     window.addEventListener("load", apply, { once: true });
-    [60, 180, 420].forEach(function (ms) { setTimeout(apply, ms); });
+    [0, 40, 120, 260, 480, 800].forEach(function (ms) {
+      setTimeout(apply, ms);
+    });
+    setTimeout(function () {
+      isRestoring = false;
+    }, 900);
+    return true;
   }
 
-  tryRestoreOnBack();
+  window.__yufiSaveScroll = saveScroll;
+  window.__yufiRestoreScroll = restoreScrollNow;
+
+  if (isBackForward()) {
+    restoreScrollNow();
+  }
 })();
 """
 
@@ -127,8 +163,8 @@ class EmbeddedBrowserPanel:
         self._lock = threading.Lock()
         self._splitter = None
         self._tabs = {
-            "forum": {"wv": None, "ready": False, "pending_url": None, "url": ""},
-            "new_site": {"wv": None, "ready": False, "pending_url": None, "url": ""},
+            "forum": {"wv": None, "ready": False, "pending_url": None, "url": "", "want_scroll_restore": False},
+            "new_site": {"wv": None, "ready": False, "pending_url": None, "url": "", "want_scroll_restore": False},
         }
         self._active_tab = "new_site"
         self._is_open = False
@@ -280,6 +316,10 @@ class EmbeddedBrowserPanel:
                 try:
                     e.Handled = True
                     if e.Uri:
+                        try:
+                            s.ExecuteScriptAsync("window.__yufiSaveScroll && window.__yufiSaveScroll(true);")
+                        except Exception:
+                            pass
                         s.Navigate(e.Uri)
                 except Exception:
                     pass
@@ -297,8 +337,13 @@ class EmbeddedBrowserPanel:
                 try:
                     cur = str(s.Source or "")
                     _tab["url"] = cur
+                    want_restore = bool(_tab.get("want_scroll_restore"))
+                    _tab["want_scroll_restore"] = False
                     try:
-                        s.ExecuteScriptAsync(_SCROLL_RESTORE_JS)
+                        if want_restore:
+                            s.ExecuteScriptAsync(_SCROLL_RESTORE_JS + "\nwindow.__yufiRestoreScroll && window.__yufiRestoreScroll();")
+                        else:
+                            s.ExecuteScriptAsync(_SCROLL_RESTORE_JS)
                     except Exception:
                         pass
                     if self._active_tab == _tab_key and self._on_url_change:
@@ -857,15 +902,29 @@ class EmbeddedBrowserPanel:
 
     def go_back(self):
         def _ui_back():
+            tab = self._tabs.get(self._active_tab)
             core = self._active_core()
             if core is not None and core.CanGoBack:
+                if tab is not None:
+                    tab["want_scroll_restore"] = True
+                try:
+                    core.ExecuteScriptAsync("window.__yufiSaveScroll && window.__yufiSaveScroll(true);")
+                except Exception:
+                    pass
                 core.GoBack()
         self._run_on_ui(_ui_back)
 
     def go_forward(self):
         def _ui_fwd():
+            tab = self._tabs.get(self._active_tab)
             core = self._active_core()
             if core is not None and core.CanGoForward:
+                if tab is not None:
+                    tab["want_scroll_restore"] = True
+                try:
+                    core.ExecuteScriptAsync("window.__yufiSaveScroll && window.__yufiSaveScroll(true);")
+                except Exception:
+                    pass
                 core.GoForward()
         self._run_on_ui(_ui_fwd)
 
