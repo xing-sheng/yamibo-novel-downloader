@@ -1478,9 +1478,9 @@
         </div>
 
         <div class="toggles-group">
-          <label class="toggle-chip" id="chip-skip-toc" title="仅对论坛帖子生效（新站小说不受影响）。默认从作者前 3 篇发言识别目录；若被非目录链接误导漏章可点亮此项">
-            <input type="checkbox" id="chk-skip-toc" />
-            <span>不识别目录</span>
+          <label class="toggle-chip" id="chip-smart-toc" title="仅对论坛帖子生效（新站小说不受影响）。默认点亮：智能识别作者目录精准分章并过滤无关楼层；若发现漏章或顺序异常，取消点亮即可改为抓取作者全部楼层">
+            <input type="checkbox" id="chk-smart-toc" />
+            <span>智能目录</span>
           </label>
           <label class="toggle-chip" id="chip-txt">
             <input type="checkbox" id="chk-txt" />
@@ -1554,7 +1554,7 @@
           <ul class="help-list">
             <li><b>边逛边下</b>：点击「打开百合会」会在窗口上方展开内置网页，同时底部输入框、按钮与状态栏始终保留；点亮「自动识别填充」后浏览到小说目录页或论坛帖子会自动替换下方链接（未点亮时也可点绿色识别条手动填入或手动粘贴）。</li>
             <li><b>论坛登录</b>：点击「内置网页登录」直接在上方百合会官方页面登录，软件不保存任何明文密码，登录态自动持久化（未登录直接点下载也会自动展开登录页并续传）。</li>
-            <li><b>不识别目录（仅论坛）</b>：仅对论坛帖子生效，新站小说不受影响。默认从作者前 3 篇发言识别目录以精确分章；若被非目录链接误导导致漏章，点亮此项直接按作者全部楼层抓取。</li>
+            <li><b>智能目录（仅论坛）</b>：仅对论坛帖子生效，新站小说不受影响。默认点亮，自动识别作者目录以精准分章并过滤插画、碎碎念等无关楼层（自动保留 1 楼独立正文）；若遇到作者未更新目录或下载结果异常导致漏章，取消点亮此项即可改为按作者全部楼层抓取。</li>
             <li><b>新站下载</b>：新站小说无需登录，直接浏览或粘贴含 <code class="url-code">novel/编号</code> 的目录页链接即可高速并发下载。</li>
           </ul>
         </div>
@@ -1792,7 +1792,7 @@
       if (!window.pywebview || !window.pywebview.api) return;
       await window.pywebview.api.save_preferences({
         draft_url: $("input-url").value.trim(),
-        skip_toc_detection: $("chk-skip-toc").checked,
+        skip_toc_detection: !$("chk-smart-toc").checked,
         output_txt: $("chk-txt").checked,
         output_epub: $("chk-epub").checked,
         auto_fill_url: $("chk-auto-fill").checked,
@@ -2444,7 +2444,7 @@
 
     function bindInteractions() {
       [
-        ["chk-skip-toc", "chip-skip-toc"],
+        ["chk-smart-toc", "chip-smart-toc"],
         ["chk-txt", "chip-txt"],
         ["chk-epub", "chip-epub"],
       ].forEach(([chk, chip]) => {
@@ -2708,7 +2708,7 @@
         await window.pywebview.api.start_download({
           url: $("input-url").value.trim(),
           save_dir: state.saveDir,
-          skip_toc_detection: $("chk-skip-toc").checked,
+          skip_toc_detection: !$("chk-smart-toc").checked,
           output_txt: $("chk-txt").checked,
           output_epub: $("chk-epub").checked,
         });
@@ -2783,12 +2783,12 @@
         $("input-url").value = savedDraftUrl;
       }
 
-      $("chk-skip-toc").checked = Boolean(data.config.skip_toc_detection);
+      $("chk-smart-toc").checked = !Boolean(data.config.skip_toc_detection);
       $("chk-txt").checked = data.config.output_txt !== undefined ? Boolean(data.config.output_txt) : true;
       $("chk-epub").checked = Boolean(data.config.output_epub);
       $("chk-auto-fill").checked = Boolean(data.config.auto_fill_url);
 
-      syncChip("chk-skip-toc", "chip-skip-toc");
+      syncChip("chk-smart-toc", "chip-smart-toc");
       syncChip("chk-txt", "chip-txt");
       syncChip("chk-epub", "chip-epub");
       syncChip("chk-auto-fill", "chip-auto-fill");

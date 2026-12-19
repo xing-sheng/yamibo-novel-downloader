@@ -191,9 +191,40 @@ def normalize_chapter_title(text):
     return re.sub(r"\s+", " ", text or "").strip()
 
 
-def extract_tindex_toc_items(content_td):
-    toc_items = []
-    seen_pids = set()
+SHORTCUT_TITLE_RE = re.compile(r"(最新|跳转|直达|电梯|传送门|点这里|点此)", re.IGNORECASE)
+CHAPTER_TITLE_HINT_RE = re.compile(
+    r"(第\s*[0-9零一二三四五六七八九十百千万两]+\s*[章话节回卷篇幕部]"
+    r"|chapter\s*\d+|episode\s*\d+|\bep\.?\s*\d+"
+    r"|^\s*[【\[\(（]?\d{1,3}[】\]\)）\.、:：\s]"
+    r"|序章|序幕|楔子|引子|终章|尾声|番外|后记)",
+    re.IGNORECASE,
+)
+
+
+def _dedupe_toc_items(raw_items):
+    """智能去重：同一 pid 重复出现时，丢弃「最新一话跳转」类快捷入口，保留真正章节位置。"""
+    if not raw_items:
+        return []
+    indices_by_pid = {}
+    for idx, item in enumerate(raw_items):
+        indices_by_pid.setdefault(item["pid"], []).append(idx)
+
+    keep_indices = set()
+    for pid, idxs in indices_by_pid.items():
+        if len(idxs) == 1:
+            keep_indices.add(idxs[0])
+            continue
+        non_shortcut = [i for i in idxs if not SHORTCUT_TITLE_RE.search(raw_items[i].get("title", ""))]
+        if non_shortcut:
+            keep_indices.add(non_shortcut[0])
+        else:
+            keep_indices.add(idxs[0])
+
+    return [item for idx, item in enumerate(raw_items) if idx in keep_indices]
+
+
+def extract_tindex_toc_items(content_td, current_tid=None):
+    raw_items = []
     tindex_divs = content_td.find_all("div", class_="tindex")
     for tindex_div in tindex_divs:
         for li_tag in tindex_div.find_all("li", onclick=True):
@@ -209,24 +240,25 @@ def extract_tindex_toc_items(content_td):
                 continue
 
             pid = pid_match.group(1)
-            if pid in seen_pids:
+            tid = tid_match.group(1) if tid_match else ""
+            if current_tid and tid and tid != str(current_tid):
                 continue
 
-            title = normalize_chapter_title(li_tag.get_text(" ", strip=True)) or f"章节{len(toc_items) + 1}"
-            tid = tid_match.group(1) if tid_match else ""
+            title = normalize_chapter_title(li_tag.get_text(" ", strip=True)) or f"章节{len(raw_items) + 1}"
             if tid:
                 href = f"https://bbs.yamibo.com/forum.php?mod=redirect&goto=findpost&ptid={tid}&pid={pid}"
             else:
                 href = f"https://bbs.yamibo.com/forum.php?mod=viewthread&viewpid={pid}"
-            toc_items.append({"pid": pid, "title": title, "href": href})
-            seen_pids.add(pid)
-    return toc_items
+            raw_items.append({"pid": pid, "title": title, "href": href})
+    return _dedupe_toc_items(raw_items)
 
 
-def extract_redirect_toc_items(content_td):
-    toc_items = []
-    seen_pids = set()
+def extract_redirect_toc_items(content_td, current_tid=None):
+    """提取本帖正文内的 findpost 目录链接（排除引用回复区、点评区与指向其他帖子的传送门）。"""
+    raw_items = []
     for a_tag in content_td.find_all("a", href=True):
+        if a_tag.find_parent("div", class_="quote") or a_tag.find_parent("div", class_="cm"):
+            continue
         href = a_tag.get("href", "")
         if "forum.php?mod=redirect" not in href or "goto=findpost" not in href:
             continue
@@ -235,57 +267,126 @@ def extract_redirect_toc_items(content_td):
         if not pid_match:
             continue
 
-        pid = pid_match.group(1)
-        if pid in seen_pids:
+        ptid_match = re.search(r"(?:[?&])ptid=(\d+)", href)
+        if current_tid and ptid_match and ptid_match.group(1) != str(current_tid):
             continue
 
-        title = normalize_chapter_title(a_tag.get_text(" ", strip=True)) or f"章节{len(toc_items) + 1}"
-        toc_items.append({
+        pid = pid_match.group(1)
+        title = normalize_chapter_title(a_tag.get_text(" ", strip=True)) or f"章节{len(raw_items) + 1}"
+        raw_items.append({
             "pid": pid,
             "title": title,
             "href": urljoin(FORUM_BASE_URL, href),
         })
-        seen_pids.add(pid)
-    return toc_items
+    return _dedupe_toc_items(raw_items)
 
 
-def extract_toc_links_from_first_author_post(soup, author_name):
-    """从作者第一页的前三篇发言里提取 Discuz findpost 目录链接。"""
+def _measure_nonlink_prose_length(content_td):
+    """无副作用地测算楼层去掉引用框、点评区与目录跳转链接后的纯正文字符数。"""
+    clone = BeautifulSoup(str(content_td), "html.parser")
+    for tag in clone.find_all("div", class_=["quote", "cm", "tindex"]):
+        tag.decompose()
+    for tag in clone.find_all(["img", "ignore_js_op"]):
+        tag.decompose()
+    for tag in clone.find_all("i", class_="pstatus"):
+        tag.decompose()
+    for a_tag in clone.find_all("a", href=re.compile(r"goto=findpost")):
+        a_tag.decompose()
+    return len(re.sub(r"\s+", "", clone.get_text()))
+
+
+def _infer_first_post_chapter_title(first_post_tr, toc_items):
+    h2 = first_post_tr.find("h2")
+    if h2 and h2.get_text(strip=True):
+        return normalize_chapter_title(h2.get_text(" ", strip=True))
+    first_toc_title = (toc_items[0].get("title") or "") if toc_items else ""
+    if re.search(r"(第二[章话节回]|第\s*2\s*[章话节回]|episode\s*2|chapter\s*2|\bep\.?\s*2\b)", first_toc_title, re.IGNORECASE):
+        return "第一章"
+    return "序章（一楼正文）"
+
+
+def _maybe_prepend_first_post_prose(author_posts, toc_items, current_tid=None):
+    """若 1 楼未收录于目录但包含独立长正文（≥800字），自动补录为首章防止漏掉第一章。"""
+    if not author_posts or not toc_items:
+        return toc_items
+    first_post = author_posts[0]
+    first_td = first_post.find("td", class_="t_f")
+    if not first_td:
+        return toc_items
+    first_pid = (first_td.get("id") or "").replace("postmessage_", "").strip()
+    if not first_pid or any(item["pid"] == first_pid for item in toc_items):
+        return toc_items
+
+    prose_len = _measure_nonlink_prose_length(first_td)
+    if prose_len < 800:
+        return toc_items
+
+    first_title = _infer_first_post_chapter_title(first_post, toc_items)
+    href = (
+        f"https://bbs.yamibo.com/forum.php?mod=redirect&goto=findpost&ptid={current_tid}&pid={first_pid}"
+        if current_tid
+        else f"https://bbs.yamibo.com/forum.php?mod=viewthread&viewpid={first_pid}"
+    )
+    logger.info(f"检测到 1 楼包含 {prose_len} 字独立正文且未收录于目录，自动补录为「{first_title}」")
+    return [{"pid": first_pid, "title": first_title, "href": href, "strip_toc_links": True}] + toc_items
+
+
+def extract_toc_links_from_first_author_post(soup, author_name, current_tid=None, max_page=1):
+    """智能识别作者前 4 篇发言里的有效目录（官方 tindex 优先，手动目录择优并过滤引用/外帖/误判）。"""
     author_posts = []
     for post in soup.find_all("tr"):
         auth_el = post.find("a", class_="xw1")
         if auth_el and auth_el.text.strip() == author_name:
             author_posts.append(post)
-            if len(author_posts) >= 3:
+            if len(author_posts) >= 4:
                 break
 
     if not author_posts:
         return []
 
+    # 1) 优先识别 Discuz 官方附件式目录（div.tindex）
+    for post_index, post in enumerate(author_posts, 1):
+        toc_items = extract_tindex_toc_items(post, current_tid=current_tid)
+        if len(toc_items) >= (1 if max_page == 1 else 2):
+            logger.info(f"在作者第 {post_index} 篇发言中检测到官方目录 {len(toc_items)} 项")
+            return _maybe_prepend_first_post_prose(author_posts, toc_items, current_tid=current_tid)
+
+    toc_items = extract_tindex_toc_items(soup, current_tid=current_tid)
+    if len(toc_items) >= (1 if max_page == 1 else 2):
+        logger.info(f"在页面范围检测到官方目录 {len(toc_items)} 项")
+        return _maybe_prepend_first_post_prose(author_posts, toc_items, current_tid=current_tid)
+
+    # 2) 扫描作者前 4 篇发言，择优选取真正的正文目录楼（避免 1 楼插画链接截胡 2/3 楼正文目录）
+    best_post_idx = None
+    best_items = []
+    best_score = -1
     for post_index, post in enumerate(author_posts, 1):
         content_td = post.find("td", class_="t_f")
         if not content_td:
             continue
-        toc_items = extract_tindex_toc_items(post)
-        if toc_items:
-            logger.info(f"在作者第 {post_index} 篇发言中检测到附件式目录链接 {len(toc_items)} 个")
-            return toc_items
-
-    toc_items = extract_tindex_toc_items(soup)
-    if toc_items:
-        logger.info(f"Detected tindex toc from page scope: {len(toc_items)} items")
-        return toc_items
-
-    for post_index, post in enumerate(author_posts, 1):
-        content_td = post.find("td", class_="t_f")
-        if not content_td:
+        items = extract_redirect_toc_items(content_td, current_tid=current_tid)
+        if not items:
             continue
-        toc_items = extract_redirect_toc_items(content_td)
-        if toc_items:
-            logger.info(f"在作者第 {post_index} 篇发言中检测到普通跳转目录链接 {len(toc_items)} 个")
-            return toc_items
+        chap_hits = sum(1 for it in items if CHAPTER_TITLE_HINT_RE.search(it.get("title", "")))
+        score = len(items) * 10 + chap_hits * 5
+        if score > best_score:
+            best_score = score
+            best_post_idx = post_index
+            best_items = items
 
-    return []
+    if not best_items:
+        return []
+
+    min_required = 2 if max_page == 1 else (4 if max_page >= 4 else 3)
+    if len(best_items) < min_required:
+        logger.info(
+            f"作者第 {best_post_idx} 篇发言仅检测到 {len(best_items)} 条本帖链接（当前 {max_page} 页，阈值 {min_required}），"
+            "不视为完整目录，自动回退按作者全部楼层抓取"
+        )
+        return []
+
+    logger.info(f"在作者第 {best_post_idx} 篇发言中智能识别到正文目录 {len(best_items)} 项")
+    return _maybe_prepend_first_post_prose(author_posts, best_items, current_tid=current_tid)
 
 
 def find_first_author_post_content(soup, author_name):
@@ -343,7 +444,7 @@ def post_author_matches_pid(soup, pid, author_name):
     return False
 
 
-def extract_post_content_by_pid(soup, pid, author_name=None):
+def extract_post_content_by_pid(soup, pid, author_name=None, strip_toc_links=False):
     """按 pid 精确提取单个楼层正文。"""
     if author_name and not post_author_matches_pid(soup, pid, author_name):
         return ""
@@ -360,6 +461,12 @@ def extract_post_content_by_pid(soup, pid, author_name=None):
         tag_name, attrs = elem if isinstance(elem, tuple) else (elem, {})
         for tag in content_td.find_all(tag_name, attrs=attrs):
             tag.decompose()
+
+    if strip_toc_links:
+        for tindex_div in content_td.find_all("div", class_="tindex"):
+            tindex_div.decompose()
+        for a_tag in content_td.find_all("a", href=re.compile(r"goto=findpost")):
+            a_tag.decompose()
 
     post_content = ""
     for el in content_td.children:
@@ -383,7 +490,12 @@ def collect_precise_posts_from_page(session, soup, page_url, toc_items, collecte
         pid = item["pid"]
         # 先提取图片 URL（在 extract_post_content_by_pid 清理 img 标签之前）
         img_urls = extract_post_image_urls(soup, pid) if export_epub else []
-        chapter_text = extract_post_content_by_pid(soup, pid, None)
+        chapter_text = extract_post_content_by_pid(
+            soup,
+            pid,
+            None,
+            strip_toc_links=bool(item.get("strip_toc_links")),
+        )
         if not chapter_text:
             continue
 
@@ -716,10 +828,10 @@ def handle_forum_url(
         base_name = f"{clean_filename(title)}_{clean_filename(author)}"
 
         if skip_toc_detection:
-            logger.info("已勾选‘不识别目录’，跳过前几篇目录识别，直接按作者全部帖子提取")
+            logger.info("已关闭「智能目录」，直接按作者全部楼层抓取")
             toc_items = []
         else:
-            toc_items = extract_toc_links_from_first_author_post(soupt, author)
+            toc_items = extract_toc_links_from_first_author_post(soupt, author, current_tid=tid, max_page=max_page)
 
         # 若携带上次指纹（书库「更新」检查），先轻量化对比最后一页与目录，无变化直接跳过全量抓取
         cached_last_page_soup = soupt if max_page == 1 else None
