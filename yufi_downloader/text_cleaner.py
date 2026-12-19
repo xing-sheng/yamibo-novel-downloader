@@ -249,7 +249,7 @@ def _looks_like_prose_sentence(line):
     return False
 
 
-_CHAP_PREFIX_RE = re.compile(r"^(第\d+[章话节回卷篇幕部])")
+_CHAP_PREFIX_RE = re.compile(r"^(?:第\d+[章话节回卷篇幕部]|番外\d*|序章|序幕|终章|尾声|后记|间章|外传)")
 
 
 def _strip_chap_prefix(norm_s):
@@ -298,12 +298,11 @@ def dedupe_chapter_title_and_body(title, body):
     if len(first_line) <= 50 and len(n_toc) >= 2 and n_body.startswith(n_toc) and len(n_body) > len(n_toc):
         return first_line, rest_text
 
-    # 2b. 新站目录带自动「第X章 」前缀且长标题尾部被「…」截断（如「第0章 序章 断联已久的白色约会…」vs「序章 断联已久的白色约会和未来的已久断联」）
+    # 2b. 目录带「第X章/番外」前缀且长标题被截断，或正文只重复了副标题（如「番外 红茶与小姐」vs「红茶与小姐」）
     toc_tail = _strip_chap_prefix(n_toc)
     body_tail = _strip_chap_prefix(n_body)
-    if len(first_line) <= 60 and len(toc_tail) >= 4 and (body_tail.startswith(toc_tail) or n_body.startswith(toc_tail)):
-        # 优先采用更完整的正文首行（若目录原本带「第X章」且正文没带，可按需保留正文完整标题）
-        return (first_line if len(n_body) >= len(toc_tail) else clean_title), rest_text
+    if len(first_line) <= 60 and len(toc_tail) >= 3 and (body_tail.startswith(toc_tail) or n_body.startswith(toc_tail)):
+        return (first_line if len(n_body) > len(toc_tail) else clean_title), rest_text
 
     # 3. 目录标题包含正文首行且更完整（如目录「第1话 做好觉悟吧」，正文首行只写「第1话」或「1」）
     if len(first_line) <= 30 and len(n_toc) > len(n_body):
