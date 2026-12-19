@@ -686,6 +686,20 @@
       color: rgba(255, 255, 255, 0.86);
     }
 
+    .help-list li {
+      position: relative;
+      padding-left: 14px;
+    }
+
+    .help-list li::before {
+      content: "•";
+      position: absolute;
+      left: 2px;
+      top: 0;
+      color: #9bc4ff;
+      font-weight: 700;
+    }
+
     .help-list li b {
       color: #ffffff;
     }
@@ -851,11 +865,10 @@
         <div class="help-section">
           <div class="help-section-title">使用说明</div>
           <ul class="help-list">
-            <li>• <b>用户名与密码</b>：仅论坛文章需要填写，下载新站小说可留空。</li>
-            <li>• <b>不识别目录</b>：默认从作者前 3 篇发言识别目录以精确分章；若被非目录链接误导导致漏章，勾选此项直接按作者全部楼层抓取。</li>
-            <li>• <b>隐藏浏览器</b>：勾选后爬取论坛时在后台静默运行，不弹出浏览器窗口。</li>
-            <li>• <b>驱动自动管理</b>：启动软件、切换浏览器或下载论坛前会自动匹配并更新驱动，无需手动干预。</li>
-            <li>• <b>卡住转圈排查</b>：大概率为本机内存不足或网络波动，可清理内存或稍后重试。</li>
+            <li><b>用户名与密码</b>：仅论坛文章需要填写，下载新站小说可留空。</li>
+            <li><b>不识别目录</b>：默认从作者前 3 篇发言识别目录以精确分章；若被非目录链接误导导致漏章，勾选此项直接按作者全部楼层抓取。</li>
+            <li><b>隐藏浏览器</b>：勾选后爬取论坛时在后台静默运行，不弹出浏览器窗口。</li>
+            <li><b>卡住转圈排查</b>：大概率为本机内存不足或网络波动，可清理内存或稍后重试。</li>
           </ul>
         </div>
 
