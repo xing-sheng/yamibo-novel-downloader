@@ -26,16 +26,31 @@ from .utils import DownloadCancelledError, check_cancelled, clean_filename, clea
 logger = logging.getLogger(__name__)
 
 
-def _fetch_forum_soup(session, url, referer=FORUM_BASE_URL, retries=2, cancel_event=None, label="页面"):
+def _interruptible_sleep(seconds, cancel_event=None):
+    end = time.time() + max(0.0, float(seconds))
+    while True:
+        check_cancelled(cancel_event)
+        rem = end - time.time()
+        if rem <= 0:
+            break
+        sleep(min(0.2, rem))
+
+
+def _fetch_forum_soup(session, url, referer=FORUM_BASE_URL, retries=5, cancel_event=None, label="页面"):
     last_err = None
+    backoff_delays = (1.2, 2.5, 4.0, 6.0)
     for attempt in range(1, retries + 1):
         check_cancelled(cancel_event)
         t0 = time.time()
+        req_headers = {"Referer": referer}
+        if attempt > 1:
+            # 重试时强制走全新连接，避免复用被论坛边缘节点半断开或限速的旧长连接
+            req_headers["Connection"] = "close"
         try:
             resp = session.get(
                 url,
-                headers={"Referer": referer},
-                timeout=20,
+                headers=req_headers,
+                timeout=(12, 30),
                 allow_redirects=True,
             )
             elapsed = time.time() - t0
@@ -50,9 +65,15 @@ def _fetch_forum_soup(session, url, referer=FORUM_BASE_URL, retries=2, cancel_ev
             last_err = e
             elapsed = time.time() - t0
             logger.warning(f"获取{label}第 {attempt}/{retries} 次失败 ({elapsed:.2f}s)：{e}")
+            try:
+                # 清理连接池中的残余连接（不影响 session.cookies 与 headers）
+                session.close()
+            except Exception:
+                pass
             if attempt < retries:
-                check_cancelled(cancel_event)
-                sleep(0.6)
+                delay = backoff_delays[min(attempt - 1, len(backoff_delays) - 1)]
+                update_status(f"论坛响应超时，{delay:.1f}s 后重试{label} ({attempt + 1}/{retries})...", "orange")
+                _interruptible_sleep(delay, cancel_event=cancel_event)
     raise last_err
 
 
