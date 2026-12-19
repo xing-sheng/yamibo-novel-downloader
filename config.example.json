@@ -11,5 +11,8 @@
     "attach_browser": false,
     "output_txt": true,
     "output_epub": false,
-    "skip_toc_detection": false
+    "skip_toc_detection": false,
+    "window_width": 780,
+    "window_height": 470,
+    "window_maximized": false
 }

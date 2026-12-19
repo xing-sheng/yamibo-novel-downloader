@@ -103,8 +103,8 @@
       padding: 0 11px;
       border-radius: 9px;
       background: var(--glass-bg);
-      backdrop-filter: blur(3.5px) saturate(112%);
-      -webkit-backdrop-filter: blur(3.5px) saturate(112%);
+      backdrop-filter: blur(2px) saturate(110%);
+      -webkit-backdrop-filter: blur(2px) saturate(110%);
       border: 1px solid var(--glass-border);
       font-size: 12px;
       color: var(--text-sub);
@@ -128,10 +128,11 @@
       height: 30px;
       padding: 0 12px;
       border-radius: 9px;
-      border: 1px solid var(--glass-border);
-      background: rgba(255, 255, 255, 0.06);
-      backdrop-filter: blur(3.5px) saturate(112%);
-      -webkit-backdrop-filter: blur(3.5px) saturate(112%);
+      border: 1.5px solid rgba(255, 255, 255, 0.52);
+      background: rgba(18, 24, 40, 0.46);
+      backdrop-filter: blur(2px) saturate(110%);
+      -webkit-backdrop-filter: blur(2px) saturate(110%);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
       color: #ffffff;
       font-family: inherit;
       font-size: 12px;
@@ -143,8 +144,8 @@
     }
 
     .btn:hover:not(:disabled) {
-      background: rgba(255, 255, 255, 0.24);
-      border-color: var(--glass-border-hover);
+      background: rgba(30, 42, 68, 0.64);
+      border-color: rgba(255, 255, 255, 0.80);
     }
 
     .btn:active:not(:disabled) {
@@ -163,8 +164,8 @@
     }
 
     .btn-primary {
-      background: linear-gradient(135deg, rgba(64, 134, 255, 0.84), rgba(108, 108, 255, 0.84));
-      border-color: rgba(168, 205, 255, 0.55);
+      background: linear-gradient(135deg, rgba(58, 128, 255, 0.90), rgba(102, 102, 255, 0.90));
+      border: 1.5px solid rgba(205, 228, 255, 0.78);
       box-shadow: 0 4px 14px var(--accent-glow);
       font-weight: 600;
       padding: 0 18px;
@@ -172,8 +173,8 @@
     }
 
     .btn-primary:hover:not(:disabled) {
-      background: linear-gradient(135deg, rgba(88, 150, 255, 0.94), rgba(128, 128, 255, 0.94));
-      border-color: rgba(206, 226, 255, 0.8);
+      background: linear-gradient(135deg, rgba(84, 146, 255, 0.97), rgba(124, 124, 255, 0.97));
+      border-color: rgba(235, 245, 255, 0.95);
     }
 
     /* 驱动更新内联进度条 */
@@ -218,8 +219,8 @@
       padding: 12px 14px;
       border-radius: 16px;
       background: var(--glass-bg);
-      backdrop-filter: blur(3.5px) saturate(112%);
-      -webkit-backdrop-filter: blur(3.5px) saturate(112%);
+      backdrop-filter: blur(2px) saturate(110%);
+      -webkit-backdrop-filter: blur(2px) saturate(110%);
       border: 1px solid var(--glass-border);
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.10);
       display: flex;

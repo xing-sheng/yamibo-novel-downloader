@@ -344,17 +344,63 @@ def main():
     app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
     storage_dir = os.path.join(app_dir, ".webview_data")
 
+    min_w, min_h = 680, 420
+    try:
+        saved_w = max(min_w, int(config.get("window_width", 780)))
+        saved_h = max(min_h, int(config.get("window_height", 470)))
+    except (TypeError, ValueError):
+        saved_w, saved_h = 780, 470
+    saved_maximized = bool(config.get("window_maximized", False))
+
+    win_state = {
+        "width": saved_w,
+        "height": saved_h,
+        "maximized": saved_maximized,
+    }
+
     window = webview.create_window(
         APP_DISPLAY_NAME,
         html=html_content,
         js_api=api,
-        width=780,
-        height=470,
-        min_size=(680, 420),
+        width=saved_w,
+        height=saved_h,
+        min_size=(min_w, min_h),
         resizable=True,
+        maximized=saved_maximized,
         background_color="#141824",
     )
     api._bind_window(window)
+
+    def _on_resized(w, h):
+        if not win_state["maximized"] and w >= min_w and h >= min_h:
+            win_state["width"] = int(w)
+            win_state["height"] = int(h)
+
+    def _on_maximized():
+        win_state["maximized"] = True
+
+    def _on_restored():
+        win_state["maximized"] = False
+
+    def _on_closing():
+        try:
+            if not win_state["maximized"]:
+                cur_w = int(window.width)
+                cur_h = int(window.height)
+                if cur_w >= min_w and cur_h >= min_h:
+                    win_state["width"] = cur_w
+                    win_state["height"] = cur_h
+        except Exception:
+            pass
+        config["window_width"] = win_state["width"]
+        config["window_height"] = win_state["height"]
+        config["window_maximized"] = win_state["maximized"]
+        save_config(config)
+
+    window.events.resized += _on_resized
+    window.events.maximized += _on_maximized
+    window.events.restored += _on_restored
+    window.events.closing += _on_closing
 
     def _on_started():
         browser = config.get("selected_browser", "edge")
