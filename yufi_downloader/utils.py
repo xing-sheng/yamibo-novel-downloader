@@ -40,3 +40,50 @@ def cleanup_epub_temp_dirs(save_dir):
                 logger.info(f"已清理EPUB临时目录：{path}")
             except Exception as e:
                 logger.warning(f"清理EPUB临时目录失败：{path} err={e}")
+
+
+def find_browser_executable(browser_type, manual_path=""):
+    """查找真实存在的 Chrome / Edge 可执行文件路径（手动路径 > 常见路径 > 注册表 App Paths）。"""
+    browser_exe = "chrome.exe" if browser_type == "chrome" else "msedge.exe"
+
+    if manual_path:
+        expanded_manual = os.path.expandvars(manual_path.strip())
+        if os.path.isfile(expanded_manual):
+            return expanded_manual
+
+    if browser_type == "chrome":
+        common_paths = [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            r"%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe",
+        ]
+    else:
+        common_paths = [
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+            r"%LOCALAPPDATA%\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge Beta\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge Dev\Application\msedge.exe",
+        ]
+
+    for candidate in common_paths:
+        expanded = os.path.expandvars(candidate)
+        if os.path.isfile(expanded):
+            return expanded
+
+    if os.name == "nt":
+        try:
+            import winreg
+            reg_subkey = rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{browser_exe}"
+            for root_key in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+                try:
+                    with winreg.OpenKey(root_key, reg_subkey) as key:
+                        reg_path, _ = winreg.QueryValueEx(key, "")
+                        if reg_path and os.path.isfile(reg_path):
+                            return reg_path
+                except OSError:
+                    continue
+        except Exception:
+            pass
+
+    return None

@@ -15,6 +15,7 @@ import tkinter.messagebox as tk_messagebox
 from tkinter import filedialog
 
 from .ui_bridge import bind_progress_widgets, update_progress
+from .utils import find_browser_executable
 
 root = None
 config = None
@@ -88,49 +89,19 @@ def get_browser_version(browser_type):
         browser_exe = "chrome.exe" if browser_type == "chrome" else "msedge.exe"
         manual_path = ""
         
-        # 1. 优先获取用户手动选择的路径
+        # 1. 优先获取用户手动选择的路径，再查常见路径与注册表 App Paths
         if browser_type == "chrome":
             manual_path = chrome_path if 'chrome_path' in globals() and chrome_path else ""
         else:
             manual_path = edge_path if 'edge_path' in globals() and edge_path else ""
 
-        browser_path = None
+        browser_path = find_browser_executable(browser_type, manual_path)
 
-        # 2. 校验手动路径是否有效
-        if manual_path and os.path.exists(manual_path) and manual_path.endswith(browser_exe):
-            browser_path = manual_path
-            print(f"使用手动选择的{browser_type}路径: {browser_path}")
-        else:
-            # 3. 手动路径无效/未选择，遍历默认路径
-            print(f"手动路径无效/未选择，开始检查{browser_type}默认路径...")
-            common_paths = []
-            if browser_type == "chrome":
-                common_paths = [
-                    r"C:\Program Files\Google\Chrome\Application\chrome.exe",
-                    r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"
-                ]
-            else:  # Edge 补充更多默认路径（覆盖不同安装版本）
-                common_paths = [
-                    r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
-                    r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
-                    r"C:\Users\%USERNAME%\AppData\Local\Microsoft\Edge\Application\msedge.exe",  # 个人用户安装路径
-                    r"C:\Program Files\Microsoft\Edge Beta\Application\msedge.exe",  # Beta版
-                    r"C:\Program Files\Microsoft\Edge Dev\Application\msedge.exe"     # Dev版
-                ]
-            
-            # 遍历并校验默认路径
-            for path in common_paths:
-                # 处理%USERNAME%环境变量
-                path = os.path.expandvars(path)
-                if os.path.exists(path):
-                    browser_path = path
-                    print(f"找到{browser_type}默认路径: {browser_path}")
-                    break
-
-        # 4. 所有路径都找不到，返回None（外层抛异常）
+        # 2. 所有路径都找不到，返回None（外层抛异常）
         if not browser_path or not os.path.exists(browser_path):
             print(f"未找到{browser_type}浏览器可执行文件（手动+默认路径均无效）")
             return None
+        print(f"找到{browser_type}浏览器路径: {browser_path}")
 
         # ========== 以下为原版本号提取逻辑，无需修改 ==========
         escaped_path = browser_path.replace('\\', '\\\\')

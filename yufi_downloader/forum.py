@@ -3,7 +3,9 @@ import logging
 import os
 import platform
 import re
+import shutil
 import sys
+import tempfile
 import time
 import traceback
 from time import sleep
@@ -19,7 +21,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from .epub_builder import build_epub
 from .login import forum_login_required, get_page_text, login_bbs_with_popup
 from .ui_bridge import update_status
-from .utils import clean_filename, cleanup_epub_temp_dirs
+from .utils import clean_filename, cleanup_epub_temp_dirs, find_browser_executable
 
 logger = logging.getLogger(__name__)
 
@@ -683,21 +685,81 @@ def find_core_title_and_modifiers(title):
     final_title = core_title + ''.join(modifier_blocks)
     return final_title
 
+def _build_browser_options(browser_type, browser_binary, hide_browser, temp_profile_dir, extra_safe=False):
+    options = webdriver.ChromeOptions() if browser_type == "chrome" else webdriver.EdgeOptions()
+    if browser_binary and os.path.isfile(browser_binary):
+        options.binary_location = browser_binary
+        logger.info(f"{browser_type} 浏览器路径：{browser_binary}")
+    else:
+        logger.info(f"{browser_type} 未显式指定 binary_location，交由驱动自动查找")
+
+    options.add_argument("--log-level=3")
+    options.add_argument("--no-first-run")
+    options.add_argument("--no-default-browser-check")
+    options.add_argument("--disable-background-networking")
+    options.add_argument("--disable-dev-shm-usage")
+    options.add_argument("--ignore-certificate-errors")
+    options.add_argument("--remote-debugging-port=0")
+    if temp_profile_dir:
+        options.add_argument(f"--user-data-dir={temp_profile_dir}")
+    if platform.system() == "Windows":
+        options.add_argument("--disable-gpu")
+
+    if hide_browser:
+        options.add_argument("--headless=new")
+    if hide_browser or extra_safe:
+        options.add_argument("--no-sandbox")
+    if extra_safe:
+        options.add_argument("--disable-extensions")
+        options.add_argument("--disable-software-rasterizer")
+    return options
+
+
+def _read_driver_log_tail(log_path, max_lines=8):
+    if not log_path or not os.path.isfile(log_path):
+        return ""
+    try:
+        with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+            lines = [line.strip() for line in f if line.strip()]
+        interesting = [
+            line for line in lines
+            if any(k in line.lower() for k in ("error", "fail", "exited", "devtools", "binary", "version", "permission", "denied"))
+        ]
+        selected = interesting[-max_lines:] if interesting else lines[-max_lines:]
+        return "\n".join(selected)
+    except Exception:
+        return ""
+
+
+def _launch_driver(browser_type, expected_path, options, driver_log_path):
+    if browser_type == "chrome":
+        service = webdriver.ChromeService(
+            executable_path=expected_path,
+            service_args=["--verbose"],
+            log_output=driver_log_path,
+        )
+        return webdriver.Chrome(service=service, options=options)
+    service = webdriver.EdgeService(
+        executable_path=expected_path,
+        service_args=["--verbose"],
+        log_output=driver_log_path,
+    )
+    return webdriver.Edge(service=service, options=options)
+
+
 def handle_forum_url(url, save_dir, username, password, browser_type, chrome_path, edge_path, hide_browser, export_txt, export_epub, skip_toc_detection=False):
     driver = None
+    temp_profile_root = None
+    app_dir = os.path.dirname(sys.executable) if hasattr(sys, '_MEIPASS') else os.getcwd()
+    driver_log_path = os.path.join(app_dir, "driver_verbose.log")
+    driver_exe = "chromedriver.exe" if browser_type == "chrome" else "msedgedriver.exe"
     try:
         logger.info("===== 开始爬取 =====")
         update_status("正在初始化浏览器...")
 
-        # 强制指定驱动文件名
-        driver_exe = "chromedriver.exe" if browser_type == "chrome" else "msedgedriver.exe"
-
         # ========== 1. 强制指定驱动路径 ==========
         # 驱动必须放在：脚本/EXE 同级目录！
-        driver_path = os.path.join(
-            os.path.dirname(sys.executable) if hasattr(sys, '_MEIPASS') else os.getcwd(),
-            driver_exe
-        )
+        driver_path = os.path.join(app_dir, driver_exe)
         expected_path = os.path.abspath(driver_path)
 
         # 检查驱动是否存在，不存在直接报错
@@ -708,42 +770,30 @@ def handle_forum_url(url, save_dir, username, password, browser_type, chrome_pat
         logger.info(f"【强制指定】浏览器类型：{browser_type}")
         logger.info(f"【强制指定】驱动文件：{driver_exe}")
         logger.info(f"【强制指定】驱动路径：{expected_path}")
+        logger.info(f"【驱动日志】路径：{driver_log_path}")
 
-        # ==================== 浏览器选项 ====================
-        if browser_type == "chrome":
-            options = webdriver.ChromeOptions()
-            if chrome_path:
-                options.binary_location = chrome_path
-                logger.info(f"Chrome浏览器路径：{chrome_path}")
-        else:
-            options = webdriver.EdgeOptions()
-            # 强制指定Edge浏览器路径（避免找不到浏览器）
-            edge_default_path = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-            if not os.path.exists(edge_default_path):
-                edge_default_path = r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"
-            options.binary_location = edge_path if edge_path else edge_default_path
-            logger.info(f"Edge浏览器路径：{options.binary_location}")
+        # ==================== 浏览器选项与独立临时配置目录 ====================
+        manual_browser_path = chrome_path if browser_type == "chrome" else edge_path
+        browser_binary = find_browser_executable(browser_type, manual_browser_path)
+        temp_profile_root = tempfile.mkdtemp(prefix=f"yufi_{browser_type}_")
+        profile_try1 = os.path.join(temp_profile_root, "p1")
+        os.makedirs(profile_try1, exist_ok=True)
 
-        options.add_argument("--log-level=3")
-        if platform.system() == "Windows":
-            options.add_argument('--disable-gpu')
-
-        options.add_argument("--ignore-certificate-errors")
-
-        if hide_browser:
-            options.add_argument('--headless=new')
-            options.add_argument('--no-sandbox')
-            options.add_argument('--disable-dev-shm-usage')
-
-        # ========== 2. 启动驱动 ==========
+        # ========== 2. 启动驱动（首次失败时自动带防沙盒兜底参数重试一次） ==========
         logger.info("正在启动驱动（仅使用指定路径）...")
-
-        if browser_type == "chrome":
-            service = webdriver.ChromeService(executable_path=expected_path, log_path=os.devnull)
-            driver = webdriver.Chrome(service=service, options=options)
-        else:
-            service = webdriver.EdgeService(executable_path=expected_path, log_path=os.devnull)
-            driver = webdriver.Edge(service=service, options=options)
+        options = _build_browser_options(browser_type, browser_binary, hide_browser, profile_try1, extra_safe=False)
+        try:
+            driver = _launch_driver(browser_type, expected_path, options, driver_log_path)
+        except Exception as first_err:
+            err_lower = str(first_err).lower()
+            is_version_mismatch = "only supports" in err_lower and "version" in err_lower
+            if is_version_mismatch:
+                raise
+            logger.warning(f"首次启动浏览器失败，尝试防沙盒兼容模式重试：{first_err}")
+            profile_try2 = os.path.join(temp_profile_root, "p2")
+            os.makedirs(profile_try2, exist_ok=True)
+            safe_options = _build_browser_options(browser_type, browser_binary, hide_browser, profile_try2, extra_safe=True)
+            driver = _launch_driver(browser_type, expected_path, safe_options, driver_log_path)
 
         # 验证实际启动的驱动
         try:
@@ -835,10 +885,27 @@ def handle_forum_url(url, save_dir, username, password, browser_type, chrome_pat
         update_status("获取完成，已保存！")
 
     except Exception as e:
+        driver_tail = _read_driver_log_tail(driver_log_path)
         err = f"失败：{e}\n{traceback.format_exc()}"
+        if driver_tail:
+            err += f"\n--- driver_verbose.log 关键日志 ---\n{driver_tail}"
         logger.error(err)
         update_status(f"爬取失败：{e}", "red")
-        tk_messagebox.showerror("错误", f"{e}\n\n解决方法：\n1. 确认 {driver_exe} 放在脚本/EXE 同级目录\n2. 驱动版本和浏览器版本一致")
+
+        err_lower = str(e).lower()
+        if "only supports" in err_lower and "version" in err_lower:
+            hint = f"原因：浏览器已自动升级，当前 {driver_exe} 版本不匹配。\n解决方法：点击左上角「更新浏览器驱动」后再试。"
+        else:
+            hint = (
+                f"排查建议：\n"
+                f"1. 确认已完整解压到普通文件夹（不要在压缩包内直接双击运行）\n"
+                f"2. 确认 {driver_exe} 在程序同级目录且版本与浏览器一致（可点「更新浏览器驱动」）\n"
+                f"3. 尝试先完全退出后台浏览器进程，或临时放行杀毒软件拦截\n"
+                f"4. 详细驱动日志已写入：{driver_log_path}"
+            )
+            if driver_tail:
+                hint += f"\n\n驱动日志摘要：\n{driver_tail[:400]}"
+        tk_messagebox.showerror("错误", f"{e}\n\n{hint}")
 
     finally:
         try:
@@ -847,5 +914,7 @@ def handle_forum_url(url, save_dir, username, password, browser_type, chrome_pat
                 logger.info("驱动已关闭")
         except:
             pass
+        if temp_profile_root and os.path.isdir(temp_profile_root):
+            shutil.rmtree(temp_profile_root, ignore_errors=True)
         logger.info("===== 爬取结束 =====\n")
 

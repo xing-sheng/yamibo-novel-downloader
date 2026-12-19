@@ -29,8 +29,8 @@ def bind_progress_widgets(window=None, bar=None, label=None):
 
 def update_status(text, color="green"):
     clean_text = " ".join(str(text).split())
-    if len(clean_text) > 28:
-        clean_text = clean_text[:28] + "..."
+    if len(clean_text) > 45:
+        clean_text = clean_text[:45] + "..."
 
     def _update():
         if label_status is not None:

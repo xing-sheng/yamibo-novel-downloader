@@ -8,7 +8,7 @@ import time
 import traceback
 
 import customtkinter as ctk
-from PIL import Image
+from PIL import Image, ImageOps
 import tkinter.messagebox as tk_messagebox
 from tkinter import filedialog
 
@@ -202,20 +202,16 @@ def toggle_browser_path():
     """根据选中的浏览器切换显示对应的路径选择按钮"""
     browser_type = browser_var.get()
     if browser_type == "chrome":
-        # 显示Chrome路径选择按钮和标签
-        btn_chrome_path.place(x=10, y=5)
-        label_chrome_path.place(x=115, y=5)
-        # 隐藏Edge相关控件
-        btn_edge_path.place_forget()
-        label_edge_path.place_forget()
+        btn_chrome_path.grid(row=0, column=0, padx=(12, 6), pady=(10, 4), sticky="ew")
+        label_chrome_path.grid(row=0, column=1, columnspan=4, padx=(0, 12), pady=(10, 4), sticky="w")
+        btn_edge_path.grid_remove()
+        label_edge_path.grid_remove()
     else:
-        # 显示Edge路径选择按钮和标签
-        btn_edge_path.place(x=10, y=5)
-        label_edge_path.place(x=115, y=5)
-        # 隐藏Chrome相关控件
-        btn_chrome_path.place_forget()
-        label_chrome_path.place_forget()
-    
+        btn_edge_path.grid(row=0, column=0, padx=(12, 6), pady=(10, 4), sticky="ew")
+        label_edge_path.grid(row=0, column=1, columnspan=4, padx=(0, 12), pady=(10, 4), sticky="w")
+        btn_chrome_path.grid_remove()
+        label_chrome_path.grid_remove()
+
     # 更新驱动版本显示
     label_driver_version.configure(text=f"当前{browser_type.capitalize()}Driver版本: {get_local_driver_version(browser_type)}")
     persist_config()
@@ -223,45 +219,40 @@ def toggle_browser_path():
 
 def show_help_info():
     """显示使用提示窗口"""
-    # 创建提示窗口
     help_window = ctk.CTkToplevel(root)
     help_window.title("使用帮助")
-    # 统一窗口尺寸（直接设为500x300，避免重复覆盖）
-    help_window.geometry("500x300")  
-    help_window.resizable(False, False)
+    help_window.geometry("540x320")
+    help_window.minsize(480, 280)
+    help_window.resizable(True, True)
     help_window.transient(root)
     help_window.grab_set()
-    
-    # 窗口居中（基于最终尺寸计算）
+
     help_window.update_idletasks()
-    x = (help_window.winfo_screenwidth() // 2) - (500 // 2)
-    y = (help_window.winfo_screenheight() // 2) - (300 // 2)
-    help_window.geometry(f"500x300+{x}+{y}")
-    
+    x = (help_window.winfo_screenwidth() // 2) - (540 // 2)
+    y = (help_window.winfo_screenheight() // 2) - (320 // 2)
+    help_window.geometry(f"540x320+{x}+{y}")
+
     help_text = HELP_TEXT
-    
-    # 标签设置：填充整个窗口 + 匹配窗口背景
+
     label_help = ctk.CTkLabel(
         help_window,
         text=help_text,
         font=("微软雅黑", 11),
         justify="left",
         text_color="orange",
-        fg_color=help_window.cget("fg_color"),  # 标签背景色与窗口一致
-        wraplength=480  # 文本自动换行（避免超出窗口）
+        fg_color=help_window.cget("fg_color"),
+        wraplength=500,
     )
-    # 用pack铺满窗口（padx/pady留边距）
-    label_help.pack(padx=0, pady=0, fill="both", expand=True)
-    
-    # 关闭按钮（底部居中）
+    label_help.pack(padx=12, pady=(10, 6), fill="both", expand=True)
+
     btn_close = ctk.CTkButton(
         help_window,
         text="关闭",
         command=help_window.destroy,
         width=80,
-        height=30
+        height=30,
     )
-    btn_close.pack(pady=0)
+    btn_close.pack(pady=(0, 10))
 
 
 # --- GUI 创建 ---
@@ -270,7 +261,6 @@ config = load_config()
 save_dir = config.get("save_dir", "")
 username = config.get("username", "")
 password = config.get("password", "")
-# 初始化浏览器路径变量
 chrome_path = config.get("chrome_path", "")
 edge_path = config.get("edge_path", "")
 
@@ -279,104 +269,178 @@ ctk.set_default_color_theme("blue")
 root = ctk.CTk()
 bind_main_window(root)
 root.title(APP_DISPLAY_NAME)
-window_width, window_height = 658, 400  # 调整窗口高度
+window_width, window_height = 720, 440
 root.geometry(f"{window_width}x{window_height}")
-root.resizable(False, False)
+root.minsize(660, 410)
+root.resizable(True, True)
+
+# 响应式网格权重：中间行自动伸展展示背景图，左右输入区随窗口宽度拉伸
+root.grid_columnconfigure(0, weight=0, minsize=108)
+root.grid_columnconfigure(1, weight=3, minsize=250)
+root.grid_columnconfigure(2, weight=0, minsize=12)
+root.grid_columnconfigure(3, weight=0, minsize=52)
+root.grid_columnconfigure(4, weight=2, minsize=185)
+root.grid_rowconfigure(2, weight=1)
+
+# 动态自适应背景图（按比例居中裁切铺满，拉伸窗口不畸变）
+orig_bg_image = None
+bg_img = None
+bg_label = None
+_bg_resize_job = None
+_last_bg_size = (0, 0)
 
 try:
     background_image_path = get_background_image_path()
     if not background_image_path:
         raise FileNotFoundError("resources folder has no background image")
-    bg_img = ctk.CTkImage(light_image=Image.open(background_image_path).resize((window_width, window_height), Image.Resampling.LANCZOS), size=(window_width, window_height))
-    ctk.CTkLabel(root, image=bg_img, text="").pack()
-except:
+    orig_bg_image = Image.open(background_image_path).convert("RGB")
+    bg_img = ctk.CTkImage(
+        light_image=ImageOps.fit(orig_bg_image, (window_width, window_height), method=Image.Resampling.LANCZOS),
+        size=(window_width, window_height),
+    )
+    bg_label = ctk.CTkLabel(root, image=bg_img, text="")
+    bg_label.place(x=0, y=0, relwidth=1, relheight=1)
+    bg_label.lower()
+except Exception:
     root.configure(fg_color="#f0f0f0")
 
-# 浏览器选择框
-browser_var = ctk.StringVar(value=config.get("selected_browser", "chrome"))
-print(config.get("selected_browser", "chrome"))
-browser_frame = ctk.CTkFrame(root, fg_color="transparent")
-browser_frame.place(x=20, y=283)
 
-ctk.CTkRadioButton(browser_frame, text="Chrome", variable=browser_var, value="chrome", 
-                  command=toggle_browser_path, font=("微软雅黑", 11)).grid(row=0, column=0, padx=1)
-ctk.CTkRadioButton(browser_frame, text="Edge", variable=browser_var, value="edge", 
-                  command=toggle_browser_path, font=("微软雅黑", 11)).grid(row=0, column=1, padx=1)
+def _apply_bg_resize(phys_w, phys_h):
+    global bg_img, _last_bg_size, _bg_resize_job
+    _bg_resize_job = None
+    if orig_bg_image is None or bg_label is None or phys_w < 50 or phys_h < 50:
+        return
+    if abs(phys_w - _last_bg_size[0]) < 2 and abs(phys_h - _last_bg_size[1]) < 2:
+        return
+    _last_bg_size = (phys_w, phys_h)
+    try:
+        scaling = getattr(root, "_get_window_scaling", lambda: 1.0)() or 1.0
+    except Exception:
+        scaling = 1.0
+    logical_w = max(1, int(round(phys_w / scaling)))
+    logical_h = max(1, int(round(phys_h / scaling)))
+    fitted = ImageOps.fit(orig_bg_image, (phys_w, phys_h), method=Image.Resampling.LANCZOS)
+    bg_img = ctk.CTkImage(light_image=fitted, size=(logical_w, logical_h))
+    bg_label.configure(image=bg_img)
+    bg_label.lower()
 
-output_frame = ctk.CTkFrame(root, fg_color="transparent")
-output_frame.place(x=380, y=371)
-txt_output_var = ctk.BooleanVar(value=config.get("output_txt", True))
-epub_output_var = ctk.BooleanVar(value=config.get("output_epub", False))
-ctk.CTkCheckBox(output_frame, text="TXT", variable=txt_output_var, command=persist_config, font=("微软雅黑", 10)).grid(row=0, column=0, padx=1)
-ctk.CTkCheckBox(output_frame, text="EPUB", variable=epub_output_var, command=persist_config, font=("微软雅黑", 10)).grid(row=0, column=1, padx=1)
 
-# 隐藏浏览器窗口的勾选框
-hide_browser_var = ctk.BooleanVar(value=config.get("hide_browser", False))
-hide_browser_checkbox = ctk.CTkCheckBox(
+def _on_root_configure(event):
+    global _bg_resize_job
+    if event.widget is not root or orig_bg_image is None:
+        return
+    if _bg_resize_job is not None:
+        try:
+            root.after_cancel(_bg_resize_job)
+        except Exception:
+            pass
+    _bg_resize_job = root.after(40, lambda w=event.width, h=event.height: _apply_bg_resize(w, h))
+
+
+root.bind("<Configure>", _on_root_configure)
+
+# === 顶部区域：浏览器路径与驱动更新 ===
+label_chrome_path = ctk.CTkLabel(
     root,
-    text="隐藏浏览器窗口",
-    variable=hide_browser_var,
-    command=persist_config,
-    font=("微软雅黑", 11)
+    text=f"{chrome_path if chrome_path else '默认路径'}",
+    text_color="orange",
+    font=("微软雅黑", 10),
+    fg_color="transparent",
+    anchor="w",
 )
-hide_browser_checkbox.place(x=530, y=281)
+btn_chrome_path = ctk.CTkButton(
+    root,
+    text="选择Chrome浏览器",
+    command=select_chrome_path,
+    width=100,
+    height=25,
+    font=("微软雅黑", 10),
+)
 
-# 跳过目录识别，直接按作者全部帖子提取
+label_edge_path = ctk.CTkLabel(
+    root,
+    text=f"{edge_path if edge_path else '默认路径'}",
+    text_color="orange",
+    font=("微软雅黑", 10),
+    fg_color="transparent",
+    anchor="w",
+)
+btn_edge_path = ctk.CTkButton(
+    root,
+    text="选择Edge浏览器",
+    command=select_edge_path,
+    width=100,
+    height=25,
+    font=("微软雅黑", 10),
+)
+
+update_driver_btn = ctk.CTkButton(
+    root,
+    text="更新浏览器驱动",
+    command=update_driver,
+    font=("微软雅黑", 10),
+    width=100,
+    height=25,
+)
+update_driver_btn.grid(row=1, column=0, padx=(12, 6), pady=(0, 4), sticky="ew")
+
+label_driver_version = ctk.CTkLabel(
+    root,
+    text=f"当前ChromeDriver版本: {get_local_driver_version('chrome')}",
+    font=("微软雅黑", 10),
+    fg_color="transparent",
+    text_color="orange",
+    anchor="w",
+)
+label_driver_version.grid(row=1, column=1, columnspan=4, padx=(0, 12), pady=(0, 4), sticky="w")
+
+# === 底部控制区：第 3 行 浏览器与抓取选项 ===
+browser_var = ctk.StringVar(value=config.get("selected_browser", "chrome"))
+browser_frame = ctk.CTkFrame(root, fg_color="transparent")
+browser_frame.grid(row=3, column=0, columnspan=2, padx=(16, 6), pady=(4, 4), sticky="w")
+
+ctk.CTkRadioButton(
+    browser_frame,
+    text="Chrome",
+    variable=browser_var,
+    value="chrome",
+    command=toggle_browser_path,
+    font=("微软雅黑", 11),
+).grid(row=0, column=0, padx=(0, 12))
+ctk.CTkRadioButton(
+    browser_frame,
+    text="Edge",
+    variable=browser_var,
+    value="edge",
+    command=toggle_browser_path,
+    font=("微软雅黑", 11),
+).grid(row=0, column=1)
+
+forum_opts_frame = ctk.CTkFrame(root, fg_color="transparent")
+forum_opts_frame.grid(row=3, column=3, columnspan=2, padx=(0, 16), pady=(4, 4), sticky="ew")
+forum_opts_frame.grid_columnconfigure(0, weight=1)
+
 skip_toc_detection_var = ctk.BooleanVar(value=config.get("skip_toc_detection", False))
 skip_toc_detection_checkbox = ctk.CTkCheckBox(
-    root,
+    forum_opts_frame,
     text="不识别目录",
     variable=skip_toc_detection_var,
     command=persist_config,
-    font=("微软雅黑", 11)
+    font=("微软雅黑", 11),
 )
-skip_toc_detection_checkbox.place(x=380, y=281)
+skip_toc_detection_checkbox.grid(row=0, column=0, sticky="w")
 
-
-# 更新驱动按钮
-update_driver_btn = ctk.CTkButton(root, text="更新浏览器驱动", command=update_driver,font=("微软雅黑", 10),width=100, height=25)
-update_driver_btn.place(x=10, y=33)
-
-# 驱动版本显示
-label_driver_version = ctk.CTkLabel(root, text=f"当前ChromeDriver版本: {get_local_driver_version('chrome')}", 
-                                  font=("微软雅黑", 10), fg_color="transparent",text_color="orange")
-label_driver_version.place(x=115, y=30)
-
-# Chrome路径选择控件
-label_chrome_path = ctk.CTkLabel(
-    root, 
-    text=f"{chrome_path if chrome_path else '默认路径'}", 
-    text_color="orange", 
-    font=("微软雅黑", 10), 
-    fg_color="transparent"
+hide_browser_var = ctk.BooleanVar(value=config.get("hide_browser", False))
+hide_browser_checkbox = ctk.CTkCheckBox(
+    forum_opts_frame,
+    text="隐藏浏览器窗口",
+    variable=hide_browser_var,
+    command=persist_config,
+    font=("微软雅黑", 11),
 )
-btn_chrome_path = ctk.CTkButton(
-    root, 
-    text="选择Chrome浏览器", 
-    command=select_chrome_path, 
-    width=80, 
-    height=25,
-    font=("微软雅黑", 10)
-)
+hide_browser_checkbox.grid(row=0, column=1, padx=(8, 0), sticky="e")
 
-# Edge路径选择控件
-label_edge_path = ctk.CTkLabel(
-    root, 
-    text=f"{edge_path if edge_path else '默认路径'}", 
-    text_color="orange", 
-    font=("微软雅黑", 10), 
-    fg_color="transparent"
-)
-btn_edge_path = ctk.CTkButton(
-    root, 
-    text="选择Edge浏览器", 
-    command=select_edge_path, 
-    width=100, 
-    height=25,
-    font=("微软雅黑", 10)
-)
-
-# 初始显示选中的浏览器路径框
+# 同步驱动模块引用并初始化顶部浏览器路径显示
 driver_update_module.root = root
 driver_update_module.config = config
 driver_update_module.browser_var = browser_var
@@ -387,59 +451,89 @@ driver_update_module.label_chrome_path = label_chrome_path
 driver_update_module.label_edge_path = label_edge_path
 toggle_browser_path()
 
-# # 提示信息
-# ctk.CTkLabel(root, text="若无法启动浏览器请尝试更新驱动", font=("微软雅黑", 10), text_color="orange", fg_color="transparent").place(x=10, y=60)
-# ctk.CTkLabel(root, text="若默认路径无效请指定浏览器exe位置", font=("微软雅黑", 10), text_color="orange", fg_color="transparent").place(x=10, y=80)
+# === 底部控制区：第 4 行 URL 与用户名 ===
+paste_btn = ctk.CTkButton(root, text="粘贴", command=paste_from_clipboard, width=80, height=26)
+paste_btn.grid(row=4, column=0, padx=(16, 6), pady=3, sticky="ew")
 
-# URL输入框
-entry_url = ctk.CTkEntry(root, width=310, font=("微软雅黑", 12), fg_color="transparent")
-entry_url.place(x=65, y=312)
+entry_url = ctk.CTkEntry(root, font=("微软雅黑", 12), fg_color="transparent")
+entry_url.grid(row=4, column=1, padx=(0, 4), pady=3, sticky="ew")
 entry_url.insert(0, "URL:")
 entry_url.bind("<FocusIn>", lambda e: entry_url.delete(0, "end") if entry_url.get() == "URL:" else None)
 entry_url.bind("<FocusOut>", lambda e: entry_url.insert(0, "URL:") if not entry_url.get() else None)
 
-# 粘贴按钮
-paste_btn = ctk.CTkButton(root, text="粘贴", command=paste_from_clipboard, width=30, height=20)
-paste_btn.place(x=20, y=315)
-
-# 下载路径选择
-ctk.CTkButton(root, text="保存位置", command=select_download_dir,width=60, height=25).place(x=20, y=342)
-label_dir = ctk.CTkLabel(root, text=f"{save_dir if save_dir else '未选择'}", 
-                       font=("微软雅黑", 12), fg_color="transparent")
-label_dir.place(x=90, y=342)
-label_dir.lift()
-
-# 用户名密码
-# ctk.CTkLabel(root, text="百合会论坛文章才需要用户名和密码", font=("微软雅黑", 10), text_color="orange", fg_color="transparent").place(x=380, y=371)
-
-# 用户名密码
-ctk.CTkLabel(root, text="用户名:", font=("微软雅黑", 12),  fg_color="transparent").place(x=380, y=312)
-entry_username = ctk.CTkEntry(root, width=200, font=("微软雅黑", 12), fg_color="transparent")
+ctk.CTkLabel(root, text="用户名:", font=("微软雅黑", 12), fg_color="transparent").grid(
+    row=4, column=3, padx=(0, 6), pady=3, sticky="e"
+)
+entry_username = ctk.CTkEntry(root, font=("微软雅黑", 12), fg_color="transparent")
 entry_username.insert(0, username)
-entry_username.place(x=440, y=312)
+entry_username.grid(row=4, column=4, padx=(0, 16), pady=3, sticky="ew")
 
-ctk.CTkLabel(root, text="密码:", font=("微软雅黑", 12),  fg_color="transparent").place(x=380, y=342)
-entry_password = ctk.CTkEntry(root, width=200, font=("微软雅黑", 12), show="*", fg_color="transparent")
+# === 底部控制区：第 5 行 保存位置与密码 ===
+ctk.CTkButton(root, text="保存位置", command=select_download_dir, width=80, height=26).grid(
+    row=5, column=0, padx=(16, 6), pady=3, sticky="ew"
+)
+label_dir = ctk.CTkLabel(
+    root,
+    text=f"{save_dir if save_dir else '未选择'}",
+    font=("微软雅黑", 12),
+    fg_color="transparent",
+    anchor="w",
+)
+label_dir.grid(row=5, column=1, padx=(0, 4), pady=3, sticky="ew")
+
+ctk.CTkLabel(root, text="密码:", font=("微软雅黑", 12), fg_color="transparent").grid(
+    row=5, column=3, padx=(0, 6), pady=3, sticky="e"
+)
+entry_password = ctk.CTkEntry(root, font=("微软雅黑", 12), show="*", fg_color="transparent")
 entry_password.insert(0, password)
-entry_password.place(x=440, y=342)
+entry_password.grid(row=5, column=4, padx=(0, 16), pady=3, sticky="ew")
 
+# === 底部控制区：第 6 行 开始下载、状态、导出格式与帮助 ===
+start_btn = ctk.CTkButton(root, text="开始下载", command=start_download, width=80, height=26)
+start_btn.grid(row=6, column=0, padx=(16, 6), pady=(4, 12), sticky="ew")
 
-
-# 开始下载按钮
-start_btn = ctk.CTkButton(root, text="开始下载", command=start_download, width=60, height=25)
-start_btn.place(x=20, y=373)
-label_status = ctk.CTkLabel(root, text="下载状态: 等待开始", font=("微软雅黑", 12), text_color="green", fg_color="transparent", width=280, anchor="w")
-label_status.place(x=90, y=371)
+label_status = ctk.CTkLabel(
+    root,
+    text="下载状态: 等待开始",
+    font=("微软雅黑", 12),
+    text_color="green",
+    fg_color="transparent",
+    anchor="w",
+)
+label_status.grid(row=6, column=1, padx=(0, 4), pady=(4, 12), sticky="ew")
 bind_status_label(label_status)
-output_frame.lift()
 
-#提示信息
-btn_help = ctk.CTkButton(root, text="使用帮助", command=show_help_info, width=80, height=25)
-btn_help.place(x=560, y=371)
+output_frame = ctk.CTkFrame(root, fg_color="transparent")
+output_frame.grid(row=6, column=3, columnspan=2, padx=(0, 16), pady=(4, 12), sticky="ew")
+output_frame.grid_columnconfigure(2, weight=1)
+
+txt_output_var = ctk.BooleanVar(value=config.get("output_txt", True))
+epub_output_var = ctk.BooleanVar(value=config.get("output_epub", False))
+ctk.CTkCheckBox(
+    output_frame,
+    text="TXT",
+    variable=txt_output_var,
+    command=persist_config,
+    font=("微软雅黑", 11),
+    width=56,
+).grid(row=0, column=0, padx=(0, 8), sticky="w")
+ctk.CTkCheckBox(
+    output_frame,
+    text="EPUB",
+    variable=epub_output_var,
+    command=persist_config,
+    font=("微软雅黑", 11),
+    width=64,
+).grid(row=0, column=1, padx=(0, 8), sticky="w")
+
+btn_help = ctk.CTkButton(output_frame, text="使用帮助", command=show_help_info, width=80, height=26)
+btn_help.grid(row=0, column=2, sticky="e")
+
 
 def on_closing():
     persist_config()
     root.destroy()
+
 
 root.protocol("WM_DELETE_WINDOW", on_closing)
 
