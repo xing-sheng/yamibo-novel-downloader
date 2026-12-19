@@ -443,7 +443,7 @@
     /* 第 2 行：URL（左）与保存位置（右）并排一行 */
     .form-stack {
       display: grid;
-      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
       gap: 10px;
       align-items: center;
     }
@@ -907,9 +907,8 @@
         </div>
 
         <div class="field-row">
-          <button class="btn btn-sm" id="btn-save-dir" style="width: 72px;">保存位置</button>
           <div class="glass-input-wrap">
-            <div class="path-display empty" id="save-dir-display" title="点击选择保存文件夹">未选择保存文件夹</div>
+            <div class="path-display empty" id="save-dir-display" title="点击选择保存文件夹">点击选择保存文件夹...</div>
             <button class="open-dir-btn" id="btn-open-dir" type="button" title="在资源管理器中打开保存文件夹">打开</button>
           </div>
         </div>
@@ -1038,10 +1037,10 @@
       const el = $("save-dir-display");
       if (state.saveDir) {
         el.textContent = state.saveDir;
-        el.title = state.saveDir;
+        el.title = `保存位置：${state.saveDir}（点击可更改）`;
         el.classList.remove("empty");
       } else {
-        el.textContent = "未选择保存文件夹";
+        el.textContent = "点击选择保存文件夹...";
         el.title = "点击选择保存文件夹";
         el.classList.add("empty");
       }
@@ -1338,7 +1337,6 @@
           updateSaveDirUI();
         }
       };
-      $("btn-save-dir").addEventListener("click", pickSaveDir);
       $("save-dir-display").addEventListener("click", pickSaveDir);
       $("btn-open-dir").addEventListener("click", async (e) => {
         e.stopPropagation();
