@@ -248,68 +248,9 @@
       display: inline-block;
     }
 
-    /* 内置分屏浏览器导航条（仅展开内置浏览时显示） */
-    .browser-toolbar {
-      display: none;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 6px;
-      padding-bottom: 8px;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.16);
-    }
-
-    .browser-toolbar.open {
-      display: flex;
-    }
-
-    .browser-nav-group {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      flex-wrap: wrap;
-    }
-
-    .btn-icon {
-      width: 28px;
-      height: 26px;
-      padding: 0;
-      font-size: 13px;
-    }
-
-    .btn-nav {
-      height: 26px;
-      padding: 0 9px;
-      font-size: 11.5px;
-    }
-
     .btn-active-pill {
       background: rgba(58, 128, 255, 0.68);
       border-color: rgba(190, 220, 255, 0.90);
-    }
-
-    .page-detect-badge {
-      flex: 1;
-      min-width: 140px;
-      height: 26px;
-      padding: 0 10px;
-      border-radius: 7px;
-      background: rgba(14, 18, 30, 0.44);
-      border: 1px solid rgba(255, 255, 255, 0.22);
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 11.5px;
-      color: rgba(255, 255, 255, 0.84);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .page-detect-badge.ready {
-      border-color: rgba(91, 227, 140, 0.72);
-      background: rgba(24, 62, 44, 0.56);
-      color: #dfffe9;
     }
 
     .glass-input.captured {
@@ -858,19 +799,6 @@
     </div>
 
     <div class="glass-dock" id="glass-dock">
-      <!-- 分屏浏览器导航条（仅在展开内置浏览器时出现） -->
-      <div class="browser-toolbar" id="browser-toolbar">
-        <div class="browser-nav-group">
-          <button class="btn btn-icon" id="btn-nav-back" title="后退">←</button>
-          <button class="btn btn-icon" id="btn-nav-fwd" title="前进">→</button>
-          <button class="btn btn-icon" id="btn-nav-reload" title="刷新">↻</button>
-          <button class="btn btn-nav" id="btn-nav-newsite">百合会新站</button>
-          <button class="btn btn-nav" id="btn-nav-forum">百合会论坛</button>
-        </div>
-        <div class="page-detect-badge" id="page-detect-badge">浏览中：点开任意小说目录或论坛帖子将自动填入下方链接</div>
-        <button class="btn btn-nav" id="btn-close-browser">收起浏览</button>
-      </div>
-
       <div class="options-row">
         <div class="auth-group">
           <div class="login-pill" id="login-status-pill" title="论坛登录态会自动保存，无需每次重登">
@@ -1172,7 +1100,6 @@
 
     function updateBrowserPanelUI(isOpen) {
       state.browserOpen = Boolean(isOpen);
-      $("browser-toolbar").classList.toggle("open", state.browserOpen);
       $("btn-toggle-browser").classList.toggle("btn-active-pill", state.browserOpen);
       $("btn-toggle-browser").textContent = state.browserOpen ? "收起浏览" : "内置浏览";
       if (state.browserOpen) {
@@ -1209,20 +1136,11 @@
           updateBrowserPanelUI(Boolean(ev.open));
           break;
         case "browser_url": {
-          const badge = $("page-detect-badge");
           if (ev.downloadable && ev.url) {
-            const label = ev.kind === "new_site" ? "新站小说" : "论坛帖子";
-            badge.classList.add("ready");
-            badge.textContent = `● 已识别${label}，已自动填入下方链接`;
-            badge.title = ev.url;
             const urlInput = $("input-url");
             urlInput.value = ev.url;
             urlInput.classList.add("captured");
             setTimeout(() => urlInput.classList.remove("captured"), 900);
-          } else {
-            badge.classList.remove("ready");
-            badge.textContent = ev.url ? `浏览中：${ev.url}` : "浏览中：打开小说目录或论坛帖子后自动填入链接";
-            badge.title = ev.url || "";
           }
           break;
         }
@@ -1264,24 +1182,6 @@
 
       $("btn-toggle-browser").addEventListener("click", async () => {
         await window.pywebview.api.toggle_browser_panel($("input-url").value.trim());
-      });
-      $("btn-close-browser").addEventListener("click", async () => {
-        await window.pywebview.api.close_browser_panel();
-      });
-      $("btn-nav-back").addEventListener("click", async () => {
-        await window.pywebview.api.browser_back();
-      });
-      $("btn-nav-fwd").addEventListener("click", async () => {
-        await window.pywebview.api.browser_forward();
-      });
-      $("btn-nav-reload").addEventListener("click", async () => {
-        await window.pywebview.api.browser_reload();
-      });
-      $("btn-nav-newsite").addEventListener("click", async () => {
-        await window.pywebview.api.browser_navigate("new_site");
-      });
-      $("btn-nav-forum").addEventListener("click", async () => {
-        await window.pywebview.api.browser_navigate("forum");
       });
 
       $("btn-logout").addEventListener("click", async () => {
