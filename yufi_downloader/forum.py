@@ -574,13 +574,13 @@ def get_tid_from_url(url_or_tid):
     if not isinstance(url_or_tid, str):
         raise Exception("输入类型错误，仅支持字符串（URL/纯数字）或整数类型的tid")
     
-    # 匹配 tid=数字 的格式（兼容forum.php带任意参数的链接）
-    tid_match = re.search(r'tid=(\d+)', url_or_tid)
+    # 匹配 tid=数字 / ptid=数字 的格式（兼容forum.php带任意参数的链接）
+    tid_match = re.search(r'(?:^|[?&#])p?tid=(\d+)\b', url_or_tid, flags=re.IGNORECASE)
     if tid_match:
         return tid_match.group(1)
     
-    # 匹配 thread-数字-任意-任意.html 的格式
-    thread_match = re.search(r'thread-(\d+)-\d+-\d+\.html', url_or_tid)
+    # 匹配 thread-数字-任意-任意.html 或 thread-数字 的格式
+    thread_match = re.search(r'thread-(\d+)(?:-\d+-\d+\.html|\b)', url_or_tid, flags=re.IGNORECASE)
     if thread_match:
         return thread_match.group(1)
     

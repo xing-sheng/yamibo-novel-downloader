@@ -28,7 +28,7 @@ from .ui_bridge import (
     show_info,
     update_status,
 )
-from .utils import clean_filename, cleanup_epub_temp_dirs, load_config, resource_path, save_config
+from .utils import clean_filename, cleanup_epub_temp_dirs, load_config, parse_yamibo_target, resource_path, save_config
 
 logger = logging.getLogger(__name__)
 
@@ -277,11 +277,12 @@ class AppApi:
 
     def _run_download_task(self, url, save_dir, username, password, browser_type, hide_browser, export_txt, export_epub, skip_toc):
         try:
-            if "https://www.yamibo.com/novel/" in url:
-                chapters = get_chapter_links(url)
+            site_kind, target_url = parse_yamibo_target(url)
+            if site_kind == "new_site":
+                chapters = get_chapter_links(target_url)
                 if not chapters:
                     update_status("未找到章节", "red")
-                    show_error("未找到章节", "未能从该目录页解析到章节列表，请确认粘贴的是百合会新站小说目录页链接。")
+                    show_error("未找到章节", "未能从该目录页解析到章节列表，请确认输入的是百合会新站小说目录页链接（含 novel/编号）。")
                     return
                 os.makedirs(save_dir, exist_ok=True)
                 chapter_results = fetch_chapters_concurrently(chapters, max_workers=NEW_SITE_MAX_WORKERS)
@@ -303,7 +304,7 @@ class AppApi:
 
                 if export_epub:
                     epub_path = os.path.join(save_dir, f"{clean_filename(book_title)}.epub")
-                    cover_image_path = download_new_site_cover(url, save_dir, book_title)
+                    cover_image_path = download_new_site_cover(target_url, save_dir, book_title)
                     build_epub(
                         book_title,
                         "",
@@ -315,13 +316,13 @@ class AppApi:
                     cleanup_epub_temp_dirs(save_dir)
                 update_status("下载完成！")
 
-            elif "https://bbs.yamibo.com/thread-" in url or "https://bbs.yamibo.com/forum.php?" in url:
+            elif site_kind == "forum":
                 if not username or not password:
                     update_status("用户名/密码为空", "red")
                     show_error("缺少账号信息", "下载百合会论坛文章需要填写用户名和密码。")
                     return
                 handle_forum_url(
-                    url,
+                    target_url,
                     save_dir,
                     username,
                     password,
@@ -337,7 +338,7 @@ class AppApi:
                 update_status("不支持的URL格式", "red")
                 show_error(
                     "链接格式不支持",
-                    "仅支持百合会新站目录页（www.yamibo.com/novel/...）或百合会论坛帖子链接（bbs.yamibo.com/...）。",
+                    "未识别到有效的小说或帖子编号。\n\n• 新站小说：需包含 novel/编号（如 .../novel/265599）\n• 论坛帖子：需包含 thread-编号、tid=编号 或 ptid=编号",
                 )
         except Exception as e:
             logger.error(f"下载任务异常：{e}\n{traceback.format_exc()}")

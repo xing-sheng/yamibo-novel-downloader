@@ -95,3 +95,39 @@ def find_browser_executable(browser_type, manual_path=""):
         return which_hit
 
     return None
+
+
+def parse_yamibo_target(raw_input):
+    """解析并归一化百合会新站/论坛链接，返回 (site_kind, normalized_url)。
+
+    site_kind 为 "new_site"、"forum" 或 None。
+    只要包含对应编号模式（新站 novel/编号；论坛 thread-编号 / tid=编号 / ptid=编号）即可识别，
+    自动兼容 http/https、任意页码、额外参数及短格式。
+    """
+    text = (raw_input or "").strip()
+    if not text:
+        return None, ""
+
+    # 1. 新站目录页：含 novel/<数字>
+    novel_match = re.search(r"(?:^|/)novel/(\d+)(?:[/?#]|$)", text, flags=re.IGNORECASE)
+    if novel_match:
+        novel_id = novel_match.group(1)
+        return "new_site", f"https://www.yamibo.com/novel/{novel_id}"
+
+    # 2. 论坛帖子：含 thread-<数字> 或 tid=<数字> / ptid=<数字>
+    tid = None
+    tid_match = re.search(r"(?:^|[?&#])p?tid=(\d+)\b", text, flags=re.IGNORECASE)
+    if tid_match:
+        tid = tid_match.group(1)
+    else:
+        thread_match = re.search(r"thread-(\d+)(?:-\d+-\d+\.html|\b)", text, flags=re.IGNORECASE)
+        if thread_match:
+            tid = thread_match.group(1)
+
+    if tid:
+        authorid_match = re.search(r"(?:^|[?&#])authorid=(\d+)\b", text, flags=re.IGNORECASE)
+        if authorid_match:
+            return "forum", f"https://bbs.yamibo.com/forum.php?mod=viewthread&tid={tid}&authorid={authorid_match.group(1)}"
+        return "forum", f"https://bbs.yamibo.com/forum.php?mod=viewthread&tid={tid}"
+
+    return None, text
