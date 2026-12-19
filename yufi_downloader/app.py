@@ -178,6 +178,64 @@ def read_clipboard_text():
     return ""
 
 
+def write_clipboard_text(text):
+    """通过 Windows 原生剪贴板 API 写入 Unicode 文本，不受 WebView2 非安全源限制。"""
+    raw = str(text or "")
+    if os.name == "nt":
+        CF_UNICODETEXT = 13
+        GMEM_MOVEABLE = 0x0002
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        user32.OpenClipboard.argtypes = [ctypes.c_void_p]
+        user32.OpenClipboard.restype = ctypes.c_int
+        user32.EmptyClipboard.argtypes = []
+        user32.EmptyClipboard.restype = ctypes.c_int
+        user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
+        user32.SetClipboardData.restype = ctypes.c_void_p
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = ctypes.c_int
+        kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+        kernel32.GlobalAlloc.restype = ctypes.c_void_p
+        kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalLock.restype = ctypes.c_void_p
+        kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalUnlock.restype = ctypes.c_int
+        kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+        kernel32.GlobalFree.restype = ctypes.c_void_p
+
+        data = raw.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-16-le") + b"\x00\x00"
+        opened = False
+        for _ in range(5):
+            if user32.OpenClipboard(0):
+                opened = True
+                break
+            import time
+            time.sleep(0.02)
+        if not opened:
+            return False
+        hmem = None
+        try:
+            user32.EmptyClipboard()
+            hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+            if not hmem:
+                return False
+            ptr = kernel32.GlobalLock(hmem)
+            if not ptr:
+                kernel32.GlobalFree(hmem)
+                return False
+            try:
+                ctypes.memmove(ptr, data, len(data))
+            finally:
+                kernel32.GlobalUnlock(hmem)
+            if not user32.SetClipboardData(CF_UNICODETEXT, hmem):
+                kernel32.GlobalFree(hmem)
+                return False
+            return True
+        finally:
+            user32.CloseClipboard()
+    return False
+
+
 class AppApi:
     def __init__(self, config):
         self._config = config
@@ -325,6 +383,14 @@ class AppApi:
             return {"text": read_clipboard_text()}
         except Exception:
             return {"text": ""}
+
+    def copy_clipboard(self, text=""):
+        try:
+            ok = write_clipboard_text(text)
+            return {"ok": bool(ok)}
+        except Exception as e:
+            logger.debug(f"写入剪贴板失败：{e}")
+            return {"ok": False}
 
     # === 内置分屏浏览器控制 API ===
     def restore_browser_if_needed(self):

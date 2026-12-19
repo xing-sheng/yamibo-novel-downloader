@@ -1629,6 +1629,36 @@
       label.title = text;
     }
 
+    async function copyTextToClipboard(text) {
+      const content = String(text || "");
+      if (!content) return false;
+      try {
+        if (window.pywebview && window.pywebview.api && window.pywebview.api.copy_clipboard) {
+          const res = await window.pywebview.api.copy_clipboard(content);
+          if (res && res.ok) return true;
+        }
+      } catch (_) {}
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(content);
+          return true;
+        }
+      } catch (_) {}
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = content;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        ta.remove();
+        return Boolean(ok);
+      } catch (_) {
+        return false;
+      }
+    }
+
     function openModal({ level = "info", title = "提示", message = "", confirmId = null }) {
       state.activeConfirmId = confirmId;
       const titleEl = $("modal-title");
@@ -1658,11 +1688,11 @@
           copyBtn.className = "btn btn-sm";
           copyBtn.textContent = "复制报错信息";
           copyBtn.onclick = async () => {
-            try {
-              await navigator.clipboard.writeText(`${title}\n\n${message}`);
+            const ok = await copyTextToClipboard(`${title}\n\n${message}`);
+            if (ok) {
               copyBtn.textContent = "已复制";
               setTimeout(() => (copyBtn.textContent = "复制报错信息"), 1500);
-            } catch (_) {}
+            }
           };
           footer.append(copyBtn);
         }
@@ -2556,11 +2586,11 @@
       });
       $("btn-log-copy").addEventListener("click", async () => {
         if (!state.logLines.length) return;
-        try {
-          await navigator.clipboard.writeText(state.logLines.join("\n"));
+        const ok = await copyTextToClipboard(state.logLines.join("\n"));
+        if (ok) {
           $("btn-log-copy").textContent = "已复制";
           setTimeout(() => ($("btn-log-copy").textContent = "复制"), 1400);
-        } catch (_) {}
+        }
       });
 
       document.addEventListener("keydown", (e) => {
