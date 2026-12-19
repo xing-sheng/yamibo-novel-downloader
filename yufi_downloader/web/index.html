@@ -2456,7 +2456,25 @@
 
       const triggerBuiltinLogin = async () => {
         $("help-modal-backdrop").classList.remove("open");
-        await window.pywebview.api.open_builtin_login(state.loggedIn);
+        if (!state.loggedIn) {
+          await window.pywebview.api.open_builtin_login(false);
+          return;
+        }
+        const who = state.loggedUser ? `「${state.loggedUser}」` : "";
+        openModal({
+          level: "confirm",
+          title: "切换论坛账号",
+          message: `当前已登录账号${who}，确定要退出当前登录态并切换账号吗？`,
+          confirmId: null,
+        });
+        const okBtn = $("modal-footer").querySelector(".btn-primary");
+        if (okBtn) {
+          okBtn.textContent = "确定切换";
+          okBtn.onclick = async () => {
+            closeModal(false);
+            await window.pywebview.api.open_builtin_login(true);
+          };
+        }
       };
       $("btn-builtin-login").addEventListener("click", triggerBuiltinLogin);
       $("btn-help-login").addEventListener("click", triggerBuiltinLogin);
