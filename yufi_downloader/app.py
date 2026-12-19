@@ -180,6 +180,14 @@ class AppApi:
             return {"path": chosen}
         return {"path": ""}
 
+    def reset_browser_path(self, browser_type):
+        key = "chrome_path" if browser_type == "chrome" else "edge_path"
+        self._config[key] = ""
+        set_browser_paths(self._config.get("chrome_path", ""), self._config.get("edge_path", ""))
+        save_config(self._config)
+        auto_check_driver_on_startup(browser_type)
+        return {"path": ""}
+
     def select_download_dir(self):
         if not self._window:
             return {"path": ""}

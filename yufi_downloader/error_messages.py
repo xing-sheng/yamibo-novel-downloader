@@ -91,7 +91,7 @@ def format_user_error(err, *, browser_type="", driver_exe="", log_path="", drive
             _build_dialog(
                 reason,
                 [
-                    "点击界面左上角的「更新浏览器驱动」，自动下载匹配版本。",
+                    "点击界面「帮助 / 设置」中的「检查 / 重下驱动」，自动下载匹配版本。",
                     "更新完成后重新点击「开始下载」。",
                 ],
                 log_paths=[log_path],
@@ -106,7 +106,7 @@ def format_user_error(err, *, browser_type="", driver_exe="", log_path="", drive
             _build_dialog(
                 f"在程序同级目录下未找到 {driver_name}。",
                 [
-                    "点击界面左上角「更新浏览器驱动」自动下载。",
+                    "点击界面「帮助 / 设置」中的「检查 / 重下驱动」自动下载。",
                     "如果你是从压缩包打开的软件，请先将整个压缩包完整解压到普通文件夹再运行。",
                 ],
                 log_paths=[log_path],
@@ -127,7 +127,7 @@ def format_user_error(err, *, browser_type="", driver_exe="", log_path="", drive
                 f"未在本机找到可用的 {browser_label} 浏览器可执行文件。",
                 [
                     f"确认电脑已安装 {browser_label}，或切换为另一款已安装的浏览器（Chrome / Edge）。",
-                    f"如果 {browser_label} 安装在自定义位置，请点击左上角「选择{browser_label}浏览器」手动指定路径。",
+                    f"如果 {browser_label} 安装在自定义位置，请打开「帮助 / 设置」手动指定 {browser_label} 浏览器路径。",
                 ],
                 log_paths=[log_path],
             ),
@@ -154,7 +154,7 @@ def format_user_error(err, *, browser_type="", driver_exe="", log_path="", drive
                     "请确认已将软件完整解压到普通目录（不要在压缩包内直接双击，也不要放到 C:\\Program Files）。",
                     f"尝试先完全关闭后台残留的 {browser_label} 进程，或切换另一款浏览器（Chrome / Edge）再试。",
                     "若电脑装有 360、火绒等安全软件，请检查是否拦截了浏览器或驱动启动。",
-                    f"也可先点击左上角「更新浏览器驱动」确保 {driver_name} 为最新匹配版本。",
+                    f"也可打开「帮助 / 设置」点击「检查 / 重下驱动」，确保 {driver_name} 为最新匹配版本。",
                 ],
                 detail=extra_detail,
                 log_paths=logs,
@@ -343,7 +343,7 @@ def format_user_error(err, *, browser_type="", driver_exe="", log_path="", drive
             _build_dialog(
                 f"{browser_label} 浏览器运行过程中发生异常。",
                 [
-                    "尝试重新点击「开始下载」，或先点击左上角「更新浏览器驱动」。",
+                    "尝试重新点击「开始下载」，或打开「帮助 / 设置」点击「检查 / 重下驱动」。",
                     "若问题反复出现，请将同目录下的日志文件反馈排查。",
                 ],
                 detail=detail,
