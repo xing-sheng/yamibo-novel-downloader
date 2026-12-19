@@ -185,7 +185,8 @@ class EmbeddedBrowserPanel:
                 self._pending_url = target
 
             if self._on_state_change:
-                threading.Thread(target=self._on_state_change, args=(True, self._current_url or target), daemon=True).start()
+                state_url = explicit_url or self._current_url or target
+                threading.Thread(target=self._on_state_change, args=(True, state_url), daemon=True).start()
 
         self._run_on_ui(_ui_open)
 
