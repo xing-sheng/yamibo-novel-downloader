@@ -1154,13 +1154,19 @@
       }
     }
 
-    function syncDockHeight(minHeight = 0) {
+    function syncDockHeight(minLogicalHeight = 0) {
       if (!state.browserOpen || !window.pywebview || !window.pywebview.api) return;
+      const measureAndApply = () => {
+        const dockH = $("glass-dock").getBoundingClientRect().height || 210;
+        const drawerH = state.logOpen ? ($("log-drawer").getBoundingClientRect().height + 8) : 0;
+        const logicalTotal = Math.max(minLogicalHeight, Math.ceil(dockH + drawerH + 28));
+        const dpr = window.devicePixelRatio || 1;
+        const physPixels = Math.ceil(logicalTotal * dpr);
+        window.pywebview.api.set_dock_height(physPixels);
+      };
       requestAnimationFrame(() => {
-        const dockH = $("glass-dock").offsetHeight || 190;
-        const drawerH = state.logOpen ? ($("log-drawer").offsetHeight + 8) : 0;
-        const total = Math.max(minHeight, Math.ceil(dockH + drawerH + 28));
-        window.pywebview.api.set_dock_height(total);
+        measureAndApply();
+        setTimeout(measureAndApply, 80);
       });
     }
 
@@ -1304,6 +1310,17 @@
         } else {
           openModal({ level: "info", title: "提示", message: "剪贴板中没有可用文本。" });
         }
+      });
+
+      if (typeof ResizeObserver !== "undefined") {
+        const ro = new ResizeObserver(() => {
+          if (state.browserOpen) syncDockHeight();
+        });
+        ro.observe($("glass-dock"));
+        ro.observe($("log-drawer"));
+      }
+      window.addEventListener("resize", () => {
+        if (state.browserOpen) syncDockHeight();
       });
 
       $("btn-help").addEventListener("click", () => {

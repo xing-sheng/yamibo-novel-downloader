@@ -30,7 +30,7 @@ class EmbeddedBrowserPanel:
         self._pending_url = None
         self._is_open = False
         self._current_url = ""
-        self._dock_logical_h = 225
+        self._dock_phys_h = 285
         self._saved_form_size = None
         self._expanded_for_browser = False
 
@@ -68,10 +68,8 @@ class EmbeddedBrowserPanel:
             return 1.0
 
     def _compute_dock_pixels(self, form):
-        scale = self._get_dpi_scale(form)
-        desired = int(round(self._dock_logical_h * scale))
-        max_allowed = max(180, int(form.ClientSize.Height * 0.65))
-        return min(desired, max_allowed)
+        max_allowed = max(220, int(form.ClientSize.Height * 0.65))
+        return max(180, min(int(self._dock_phys_h), max_allowed))
 
     def open(self, url=None):
         target = (url or "").strip() or self._current_url or DEFAULT_BROWSE_URL
@@ -215,9 +213,9 @@ class EmbeddedBrowserPanel:
 
         self._run_on_ui(_ui_close)
 
-    def set_dock_height(self, logical_height):
+    def set_dock_height(self, physical_height):
         try:
-            self._dock_logical_h = max(180, min(520, int(logical_height)))
+            self._dock_phys_h = max(180, min(720, int(physical_height)))
         except (TypeError, ValueError):
             return
         if not self._is_open:
