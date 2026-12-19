@@ -11,7 +11,6 @@ import traceback
 from time import sleep
 from urllib.parse import urljoin
 
-import tkinter.messagebox as tk_messagebox
 from bs4 import BeautifulSoup
 from selenium import webdriver
 from selenium.webdriver.common.by import By

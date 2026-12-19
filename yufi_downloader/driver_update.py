@@ -12,30 +12,31 @@ import zipfile
 from ctypes import wintypes
 from time import sleep
 
-import customtkinter as ctk
 import requests
-import tkinter.messagebox as tk_messagebox
-from tkinter import filedialog
 
 from .error_messages import format_user_error
-from .ui_bridge import bind_progress_widgets, show_error, update_progress, update_status
+from .ui_bridge import (
+    notify_driver_updating,
+    notify_driver_version,
+    show_error,
+    show_info,
+    update_progress,
+    update_status,
+)
 from .utils import find_browser_executable
 
 logger = logging.getLogger(__name__)
 
-root = None
-config = None
-browser_var = None
 chrome_path = ""
 edge_path = ""
-label_chrome_path = None
-label_edge_path = None
-label_driver_version = None
-progress_window = None
-progress_bar = None
-progress_label = None
 
 _driver_update_lock = threading.Lock()
+
+
+def set_browser_paths(chrome="", edge=""):
+    global chrome_path, edge_path
+    chrome_path = chrome or ""
+    edge_path = edge or ""
 
 
 class _VSFixedFileInfo(ctypes.Structure):
@@ -126,75 +127,6 @@ def _detect_os_driver_arch():
     return "mac-arm64" if platform.machine().lower() == "arm64" else "mac-x64"
 
 
-def _refresh_driver_version_label(browser_type):
-    if root is not None and label_driver_version is not None:
-        ver_text = get_local_driver_version(browser_type)
-        root.after(
-            0,
-            lambda: label_driver_version.configure(
-                text=f"当前{browser_type.capitalize()}Driver版本: {ver_text}",
-                text_color="orange",
-            ),
-        )
-
-
-def save_config(config_obj):
-    from .utils import save_config as _save_config
-    if browser_var is not None:
-        config_obj["selected_browser"] = browser_var.get()
-    config_obj["chrome_path"] = chrome_path
-    config_obj["edge_path"] = edge_path
-    _save_config(config_obj)
-
-
-def create_progress_window(title="更新驱动"):
-    global progress_window, progress_bar, progress_label
-    progress_window = ctk.CTkToplevel(root)
-    progress_window.title(title)
-    progress_window.geometry("400x120")
-    progress_window.resizable(False, False)
-    progress_window.transient(root)
-    progress_window.grab_set()
-
-    progress_bar = ctk.CTkProgressBar(progress_window, width=350, height=20)
-    progress_bar.place(x=25, y=30)
-    progress_bar.set(0)
-
-    progress_label = ctk.CTkLabel(progress_window, text="准备开始...", font=("微软雅黑", 12))
-    progress_label.place(x=25, y=70)
-
-    bind_progress_widgets(progress_window, progress_bar, progress_label)
-    return progress_window
-
-
-# --- 浏览器路径选择函数 ---
-def select_chrome_path():
-    """选择Chrome浏览器可执行文件路径"""
-    global chrome_path
-    file_path = filedialog.askopenfilename(
-        title="选择Chrome浏览器可执行文件",
-        filetypes=[("可执行文件", "chrome.exe"), ("所有文件", "*.*")]
-    )
-    if file_path:
-        chrome_path = file_path
-        label_chrome_path.configure(text=f"{chrome_path}")
-        save_config(config)
-
-
-def select_edge_path():
-    """选择Edge浏览器可执行文件路径"""
-    global edge_path
-    file_path = filedialog.askopenfilename(
-        title="选择Edge浏览器可执行文件",
-        filetypes=[("可执行文件", "msedge.exe"), ("所有文件", "*.*")]
-    )
-    if file_path:
-        edge_path = file_path
-        label_edge_path.configure(text=f"{edge_path}")
-        save_config(config)
-
-
-# --- 浏览器版本和驱动更新相关函数（支持Chrome/Edge）---
 def get_browser_version(browser_type):
     """获取浏览器主版本号（支持 Chrome/Edge，Win10/Win11 全兼容，无 wmic 依赖）"""
     try:
@@ -202,17 +134,14 @@ def get_browser_version(browser_type):
         browser_path = find_browser_executable(browser_type, manual_path)
 
         if browser_path:
-            # 1. Windows 原生 version.dll 读取 exe 文件版本属性
             full_ver = _get_windows_file_version(browser_path)
             if full_ver:
                 return full_ver.split(".")[0]
 
-            # 2. 同级版本号子目录兜底（如 159.0.4402.55）
             sibling_ver = _get_version_from_sibling_dir(browser_path)
             if sibling_ver:
                 return sibling_ver.split(".")[0]
 
-        # 3. 注册表 BLBeacon 兜底（同时检查 HKCU 与 HKLM）
         if os.name == "nt":
             import winreg
             if browser_type == "chrome":
@@ -316,7 +245,7 @@ def get_driver_major_version(browser_type):
 
 
 def download_file_with_progress(url, save_path, interactive=True):
-    """下载文件并显示进度"""
+    """下载文件并推送进度"""
     response = requests.get(url, stream=True, timeout=30)
     response.raise_for_status()
     total_size = int(response.headers.get("content-length", 0))
@@ -330,7 +259,7 @@ def download_file_with_progress(url, save_path, interactive=True):
                 downloaded_size += len(chunk)
                 if interactive:
                     progress = 0.3 + (0.5 * downloaded_size / total_size) if total_size > 0 else 0.5
-                    update_progress(progress, f"正在下载驱动文件: {downloaded_size // 1024}KB / {total_size // 1024}KB")
+                    update_progress(progress, f"正在下载驱动: {downloaded_size // 1024}KB / {total_size // 1024}KB")
                 elif total_size > 0:
                     pct = int(downloaded_size * 100 / total_size)
                     if pct - last_reported_pct >= 15 or pct == 100:
@@ -390,7 +319,7 @@ def _install_matching_driver(browser_type, browser_version, latest_driver_versio
         if system != "Windows":
             os.chmod(target_exe_path, 0o755)
 
-    _refresh_driver_version_label(browser_type)
+    notify_driver_version(browser_type, get_local_driver_version(browser_type))
     logger.info(f"{browser_type} 驱动已更新至 {latest_driver_version}（匹配浏览器 {browser_version}）")
 
 
@@ -408,7 +337,6 @@ def ensure_driver_ready(browser_type, *, interactive=False, raise_on_error=True)
         local_full = get_local_driver_version(browser_type)
         local_major = local_full.split(".")[0] if re.match(r"^\d+\.", local_full) else None
 
-        # 静默模式：主版本号一致则直接放行（0 网络请求、0 延迟）
         if not interactive and local_major == browser_major:
             logger.info(f"驱动版本校验通过：{browser_type} 浏览器 {browser_major} / 本地驱动 {local_full}")
             return True
@@ -428,31 +356,18 @@ def ensure_driver_ready(browser_type, *, interactive=False, raise_on_error=True)
 
             if local_full == latest_driver_version:
                 if interactive:
-                    update_progress(1.0, "当前已是最新版本，无需更新！")
-                    sleep(0.4)
-                    if root is not None:
-                        root.after(
-                            0,
-                            lambda: tk_messagebox.showinfo(
-                                "无需更新",
-                                f"当前 {browser_type} 驱动版本 {local_full} 已是最新匹配版本，无需更新！",
-                            ),
-                        )
+                    update_progress(1.0, "当前已是最新匹配版本")
+                    sleep(0.3)
+                    show_info("无需更新", f"当前 {browser_type} 驱动版本 {local_full} 已是最新匹配版本，无需更新。")
                 return True
 
             _install_matching_driver(browser_type, browser_major, latest_driver_version, interactive=interactive)
 
             if interactive:
-                update_progress(1.0, "更新完成！")
-                sleep(0.4)
-                if root is not None:
-                    root.after(
-                        0,
-                        lambda: tk_messagebox.showinfo(
-                            "更新成功",
-                            f"{browser_type} 驱动已自动匹配更新至 {latest_driver_version}！",
-                        ),
-                    )
+                update_progress(1.0, "更新完成")
+                sleep(0.3)
+                update_status(f"{browser_type} 驱动已更新至 {latest_driver_version}")
+                show_info("更新成功", f"{browser_type} 驱动已自动匹配更新至 {latest_driver_version}！")
             else:
                 update_status(f"{browser_type} 驱动已自动更新至 {latest_driver_version}")
             return True
@@ -464,58 +379,40 @@ def ensure_driver_ready(browser_type, *, interactive=False, raise_on_error=True)
             return False
 
 
-def update_driver_thread():
-    """手动点击「更新浏览器驱动」的线程函数"""
-    global progress_window, progress_bar, progress_label
-    try:
-        browser_type = browser_var.get()
-        update_progress(0.0, f"正在检查 {browser_type} 版本...")
-        ensure_driver_ready(browser_type, interactive=True, raise_on_error=True)
-    except Exception as e:
-        cur_browser = browser_var.get() if browser_var is not None else ""
-        cur_driver = "chromedriver.exe" if cur_browser == "chrome" else "msedgedriver.exe"
-        app_dir = os.path.dirname(sys.executable) if hasattr(sys, '_MEIPASS') else os.getcwd()
-        logger.error(f"手动更新驱动失败：{e}")
-        err_title, status_short, err_dialog = format_user_error(
-            e,
-            browser_type=cur_browser,
-            driver_exe=cur_driver,
-            log_path=os.path.join(app_dir, "crawl_log.log"),
-            stage="driver_update",
-        )
-        update_status(status_short, "red")
-        show_error(err_title, err_dialog)
-    finally:
-        def cleanup():
-            global progress_window, progress_bar, progress_label
-            if progress_window:
-                try:
-                    progress_window.destroy()
-                except Exception:
-                    pass
-                progress_window = None
-                progress_bar = None
-                progress_label = None
-        if root is not None:
-            root.after(0, cleanup)
-
-
-def update_driver():
-    """启动带进度条的手动驱动更新"""
+def start_manual_driver_update(browser_type):
+    """手动点击「更新浏览器驱动」的异步入口。"""
     if _driver_update_lock.locked():
-        tk_messagebox.showinfo("提示", "驱动正在自动更新中，请稍候片刻。")
-        return
-    create_progress_window(f"{browser_var.get().capitalize()}Driver更新")
-    update_thread = threading.Thread(target=update_driver_thread, daemon=True)
-    update_thread.start()
+        show_info("提示", "驱动正在自动更新中，请稍候片刻。")
+        return False
+
+    def _worker():
+        notify_driver_updating(True)
+        try:
+            update_progress(0.0, f"正在检查 {browser_type} 版本...")
+            ensure_driver_ready(browser_type, interactive=True, raise_on_error=True)
+        except Exception as e:
+            cur_driver = "chromedriver.exe" if browser_type == "chrome" else "msedgedriver.exe"
+            app_dir = os.path.dirname(sys.executable) if hasattr(sys, '_MEIPASS') else os.getcwd()
+            logger.error(f"手动更新驱动失败：{e}")
+            err_title, status_short, err_dialog = format_user_error(
+                e,
+                browser_type=browser_type,
+                driver_exe=cur_driver,
+                log_path=os.path.join(app_dir, "crawl_log.log"),
+                stage="driver_update",
+            )
+            update_status(status_short, "red")
+            show_error(err_title, err_dialog)
+        finally:
+            notify_driver_updating(False)
+
+    threading.Thread(target=_worker, daemon=True).start()
+    return True
 
 
-def auto_check_driver_on_startup():
+def auto_check_driver_on_startup(browser_type):
     """启动后后台静默检查：仅在缺少驱动或主版本不一致时自动更新，不弹窗打扰用户。"""
     def _worker():
-        if browser_var is None:
-            return
-        browser_type = browser_var.get()
         browser_major = get_browser_version(browser_type)
         driver_major = get_driver_major_version(browser_type)
         if not browser_major or driver_major == browser_major:
@@ -523,6 +420,10 @@ def auto_check_driver_on_startup():
         logger.info(
             f"启动静默检测发现驱动不匹配：{browser_type} 浏览器={browser_major}, 本地驱动={driver_major}，开始后台自动更新"
         )
-        ensure_driver_ready(browser_type, interactive=False, raise_on_error=False)
+        notify_driver_updating(True)
+        try:
+            ensure_driver_ready(browser_type, interactive=False, raise_on_error=False)
+        finally:
+            notify_driver_updating(False)
 
     threading.Thread(target=_worker, daemon=True).start()

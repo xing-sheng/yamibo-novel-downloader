@@ -1,0 +1,1003 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>百合会小说下载器</title>
+  <style>
+    :root {
+      --glass-bg: rgba(16, 20, 32, 0.34);
+      --glass-bg-strong: rgba(16, 20, 32, 0.56);
+      --glass-input: rgba(255, 255, 255, 0.13);
+      --glass-input-focus: rgba(255, 255, 255, 0.22);
+      --glass-border: rgba(255, 255, 255, 0.24);
+      --glass-border-hover: rgba(255, 255, 255, 0.44);
+      --accent: #4c8dff;
+      --accent-hover: #6aa1ff;
+      --accent-glow: rgba(76, 141, 255, 0.45);
+      --text-main: #ffffff;
+      --text-sub: rgba(255, 255, 255, 0.82);
+      --text-muted: rgba(255, 255, 255, 0.62);
+      --ok: #5be38c;
+      --warn: #ffbe55;
+      --err: #ff6b7a;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      font-family: "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+      color: var(--text-main);
+      background: #141824;
+    }
+
+    /* 全屏自适应背景层 */
+    #bg-layer {
+      position: fixed;
+      inset: 0;
+      background-size: cover;
+      background-position: center center;
+      background-repeat: no-repeat;
+      z-index: 0;
+      transition: background-image 0.25s ease;
+    }
+
+    /* 极轻微的上下暗角渐变，保证顶部和底部文字在浅色区域也清晰 */
+    #bg-scrim {
+      position: fixed;
+      inset: 0;
+      z-index: 1;
+      pointer-events: none;
+      background: linear-gradient(
+        to bottom,
+        rgba(10, 14, 24, 0.32) 0%,
+        rgba(10, 14, 24, 0.02) 26%,
+        rgba(10, 14, 24, 0.04) 56%,
+        rgba(10, 14, 24, 0.46) 100%
+      );
+    }
+
+    /* 主布局：顶部悬浮栏 + 中间留白赏图 + 底部毛玻璃控制坞 */
+    .app-shell {
+      position: relative;
+      z-index: 2;
+      width: 100%;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 12px 14px 14px;
+      gap: 10px;
+    }
+
+    /* 顶部悬浮毛玻璃条 */
+    .top-bar {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 7px;
+      max-width: 100%;
+    }
+
+    .top-row {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      max-width: 100%;
+    }
+
+    .glass-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 29px;
+      padding: 0 11px;
+      border-radius: 9px;
+      background: var(--glass-bg);
+      backdrop-filter: blur(12px) saturate(135%);
+      -webkit-backdrop-filter: blur(12px) saturate(135%);
+      border: 1px solid var(--glass-border);
+      font-size: 12px;
+      color: var(--text-sub);
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+      max-width: min(460px, 65vw);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .glass-pill.version-pill {
+      color: #ffd37d;
+    }
+
+    /* 通用毛玻璃按钮 */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 12px;
+      border-radius: 9px;
+      border: 1px solid var(--glass-border);
+      background: rgba(255, 255, 255, 0.14);
+      backdrop-filter: blur(12px) saturate(135%);
+      -webkit-backdrop-filter: blur(12px) saturate(135%);
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.1s ease, opacity 0.16s ease;
+    }
+
+    .btn:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.24);
+      border-color: var(--glass-border-hover);
+    }
+
+    .btn:active:not(:disabled) {
+      transform: scale(0.98);
+    }
+
+    .btn:disabled {
+      opacity: 0.52;
+      cursor: not-allowed;
+    }
+
+    .btn-sm {
+      height: 29px;
+      padding: 0 11px;
+      font-size: 12px;
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, rgba(64, 134, 255, 0.84), rgba(108, 108, 255, 0.84));
+      border-color: rgba(168, 205, 255, 0.55);
+      box-shadow: 0 4px 14px var(--accent-glow);
+      font-weight: 600;
+      padding: 0 18px;
+      height: 34px;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: linear-gradient(135deg, rgba(88, 150, 255, 0.94), rgba(128, 128, 255, 0.94));
+      border-color: rgba(206, 226, 255, 0.8);
+    }
+
+    /* 驱动更新内联进度条 */
+    .driver-progress-box {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      height: 29px;
+      padding: 0 11px;
+      border-radius: 9px;
+      background: var(--glass-bg-strong);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 190, 85, 0.45);
+      font-size: 12px;
+      color: #ffe3ad;
+    }
+
+    .driver-progress-box.active {
+      display: inline-flex;
+    }
+
+    .progress-track {
+      width: 90px;
+      height: 6px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.2);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      width: 0%;
+      height: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #ffbe55, #63a4ff);
+      transition: width 0.2s ease;
+    }
+
+    /* 底部真半透明毛玻璃控制面板 */
+    .glass-dock {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: var(--glass-bg);
+      backdrop-filter: blur(14px) saturate(140%);
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
+      border: 1px solid var(--glass-border);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.26);
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    /* 控制坞第 1 行：浏览器切换 + 开关胶囊 + 帮助 */
+    .options-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .segmented {
+      display: inline-flex;
+      padding: 2px;
+      border-radius: 9px;
+      background: rgba(0, 0, 0, 0.24);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    .seg-btn {
+      height: 25px;
+      padding: 0 12px;
+      border: none;
+      border-radius: 7px;
+      background: transparent;
+      color: var(--text-sub);
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .seg-btn.active {
+      background: rgba(76, 141, 255, 0.78);
+      color: #ffffff;
+      font-weight: 600;
+      box-shadow: 0 2px 8px rgba(76, 141, 255, 0.35);
+    }
+
+    .toggles-group {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .toggle-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 28px;
+      padding: 0 10px;
+      border-radius: 8px;
+      background: rgba(255, 255, 255, 0.09);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: var(--text-sub);
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .toggle-chip:hover {
+      background: rgba(255, 255, 255, 0.16);
+      border-color: rgba(255, 255, 255, 0.36);
+    }
+
+    .toggle-chip input {
+      display: none;
+    }
+
+    .toggle-chip .check-dot {
+      width: 13px;
+      height: 13px;
+      border-radius: 4px;
+      border: 1.5px solid rgba(255, 255, 255, 0.55);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 10px;
+      line-height: 1;
+      transition: all 0.16s ease;
+    }
+
+    .toggle-chip.checked {
+      background: rgba(76, 141, 255, 0.34);
+      border-color: rgba(138, 186, 255, 0.72);
+      color: #ffffff;
+    }
+
+    .toggle-chip.checked .check-dot {
+      background: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .toggle-chip.checked .check-dot::after {
+      content: "✓";
+      color: #ffffff;
+      font-weight: 700;
+    }
+
+    /* 控制坞第 2 行：左右两栏自适应表单 */
+    .form-grid {
+      display: grid;
+      grid-template-columns: minmax(280px, 1.45fr) minmax(220px, 1fr);
+      gap: 8px 12px;
+    }
+
+    .field-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      min-width: 0;
+    }
+
+    .field-label {
+      width: 44px;
+      flex-shrink: 0;
+      text-align: right;
+      font-size: 12px;
+      color: var(--text-sub);
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+    }
+
+    .glass-input-wrap {
+      position: relative;
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+    }
+
+    .glass-input {
+      width: 100%;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 9px;
+      border: 1px solid var(--glass-border);
+      background: var(--glass-input);
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 12.5px;
+      outline: none;
+      user-select: text;
+      transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+
+    .glass-input::placeholder {
+      color: rgba(255, 255, 255, 0.56);
+    }
+
+    .glass-input:focus {
+      background: var(--glass-input-focus);
+      border-color: rgba(130, 182, 255, 0.85);
+      box-shadow: 0 0 0 2px rgba(76, 141, 255, 0.28);
+    }
+
+    .glass-input.with-eye {
+      padding-right: 32px;
+    }
+
+    .eye-btn {
+      position: absolute;
+      right: 5px;
+      width: 24px;
+      height: 24px;
+      border: none;
+      border-radius: 6px;
+      background: transparent;
+      color: rgba(255, 255, 255, 0.72);
+      cursor: pointer;
+      font-size: 12px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .eye-btn:hover {
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+    }
+
+    .path-display {
+      flex: 1;
+      min-width: 0;
+      height: 32px;
+      padding: 0 10px;
+      border-radius: 9px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(255, 255, 255, 0.08);
+      display: flex;
+      align-items: center;
+      font-size: 12px;
+      color: var(--text-sub);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+      transition: background 0.16s ease, border-color 0.16s ease;
+    }
+
+    .path-display:hover {
+      background: rgba(255, 255, 255, 0.14);
+      border-color: rgba(255, 255, 255, 0.34);
+    }
+
+    .path-display.empty {
+      color: var(--text-muted);
+    }
+
+    /* 控制坞第 3 行：开始下载 + 实时状态 */
+    .action-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .status-box {
+      flex: 1;
+      min-width: 0;
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 9px;
+      background: rgba(0, 0, 0, 0.22);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12.5px;
+      overflow: hidden;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+      background: var(--ok);
+      box-shadow: 0 0 8px var(--ok);
+    }
+
+    .status-dot.red {
+      background: var(--err);
+      box-shadow: 0 0 8px var(--err);
+    }
+
+    .status-dot.orange {
+      background: var(--warn);
+      box-shadow: 0 0 8px var(--warn);
+    }
+
+    #status-text {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: #dfffe9;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+    }
+
+    #status-text.red {
+      color: #ffb3bc;
+    }
+
+    #status-text.orange {
+      color: #ffe0a3;
+    }
+
+    .spinner {
+      display: none;
+      width: 13px;
+      height: 13px;
+      border: 2px solid rgba(255, 255, 255, 0.35);
+      border-top-color: #ffffff;
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+    }
+
+    .btn-primary.loading .spinner {
+      display: inline-block;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* 毛玻璃弹窗 */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 30;
+      background: rgba(8, 10, 18, 0.48);
+      backdrop-filter: blur(5px);
+      -webkit-backdrop-filter: blur(5px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      width: min(520px, 94vw);
+      max-height: 82vh;
+      display: flex;
+      flex-direction: column;
+      border-radius: 16px;
+      background: rgba(22, 26, 40, 0.82);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+      overflow: hidden;
+    }
+
+    .modal-header {
+      padding: 13px 16px 10px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .modal-title {
+      font-size: 14.5px;
+      font-weight: 600;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .modal-title.error { color: #ff99a4; }
+    .modal-title.info { color: #9bc4ff; }
+
+    .modal-body {
+      padding: 14px 16px;
+      font-size: 12.8px;
+      line-height: 1.68;
+      color: rgba(255, 255, 255, 0.9);
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-y: auto;
+      user-select: text;
+    }
+
+    .modal-footer {
+      padding: 10px 16px 14px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+    }
+
+    @media (max-width: 660px) {
+      .form-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="bg-layer"></div>
+  <div id="bg-scrim"></div>
+
+  <div class="app-shell">
+    <!-- 顶部悬浮栏 -->
+    <div class="top-bar">
+      <div class="top-row">
+        <button class="btn btn-sm" id="btn-select-browser">选择 Edge 浏览器</button>
+        <div class="glass-pill" id="browser-path-pill" title="默认路径">默认路径</div>
+      </div>
+      <div class="top-row">
+        <button class="btn btn-sm" id="btn-update-driver">更新浏览器驱动</button>
+        <div class="glass-pill version-pill" id="driver-version-pill">当前 EdgeDriver 版本: 检测中...</div>
+        <div class="driver-progress-box" id="driver-progress-box">
+          <div class="progress-track"><div class="progress-fill" id="driver-progress-fill"></div></div>
+          <span id="driver-progress-text">正在更新...</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部毛玻璃控制坞 -->
+    <div class="glass-dock">
+      <div class="options-row">
+        <div class="segmented" role="radiogroup" aria-label="选择浏览器">
+          <button class="seg-btn" id="seg-chrome" data-browser="chrome">Chrome</button>
+          <button class="seg-btn" id="seg-edge" data-browser="edge">Edge</button>
+        </div>
+
+        <div class="toggles-group">
+          <label class="toggle-chip" id="chip-skip-toc" title="默认从作者前3篇发言识别目录；如被非目录链接误导漏章可勾选">
+            <input type="checkbox" id="chk-skip-toc" />
+            <span class="check-dot"></span>
+            <span>不识别目录</span>
+          </label>
+          <label class="toggle-chip" id="chip-hide-browser" title="勾选后爬取论坛时不弹出浏览器窗口">
+            <input type="checkbox" id="chk-hide-browser" />
+            <span class="check-dot"></span>
+            <span>隐藏浏览器</span>
+          </label>
+          <label class="toggle-chip" id="chip-txt">
+            <input type="checkbox" id="chk-txt" />
+            <span class="check-dot"></span>
+            <span>TXT</span>
+          </label>
+          <label class="toggle-chip" id="chip-epub">
+            <input type="checkbox" id="chk-epub" />
+            <span class="check-dot"></span>
+            <span>EPUB</span>
+          </label>
+          <button class="btn btn-sm" id="btn-help">使用帮助</button>
+        </div>
+      </div>
+
+      <div class="form-grid">
+        <!-- 左列：URL & 保存位置 -->
+        <div class="field-row">
+          <button class="btn btn-sm" id="btn-paste" style="width: 72px;">粘贴</button>
+          <div class="glass-input-wrap">
+            <input class="glass-input" id="input-url" type="text" placeholder="粘贴百合会新站目录页或论坛帖子 URL..." />
+          </div>
+        </div>
+
+        <!-- 右列：用户名 -->
+        <div class="field-row">
+          <span class="field-label">用户名</span>
+          <div class="glass-input-wrap">
+            <input class="glass-input" id="input-username" type="text" placeholder="论坛文章需要填写（新站可留空）" />
+          </div>
+        </div>
+
+        <!-- 左列：保存位置 -->
+        <div class="field-row">
+          <button class="btn btn-sm" id="btn-save-dir" style="width: 72px;">保存位置</button>
+          <div class="path-display empty" id="save-dir-display" title="点击选择保存文件夹">未选择保存文件夹</div>
+        </div>
+
+        <!-- 右列：密码 -->
+        <div class="field-row">
+          <span class="field-label">密码</span>
+          <div class="glass-input-wrap">
+            <input class="glass-input with-eye" id="input-password" type="password" placeholder="论坛登录密码" />
+            <button class="eye-btn" id="btn-toggle-pwd" type="button" title="显示/隐藏密码">👁</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="action-row">
+        <button class="btn btn-primary" id="btn-start">
+          <span class="spinner"></span>
+          <span id="btn-start-text">开始下载</span>
+        </button>
+        <div class="status-box">
+          <span class="status-dot" id="status-dot"></span>
+          <span id="status-text">等待开始</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通用毛玻璃弹窗 -->
+  <div class="modal-backdrop" id="modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-title" id="modal-title">提示</div>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+      <div class="modal-footer" id="modal-footer"></div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      selectedBrowser: "edge",
+      chromePath: "",
+      edgePath: "",
+      saveDir: "",
+      helpText: "",
+      taskRunning: false,
+      driverUpdating: false,
+      activeConfirmId: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function syncChip(checkboxId, chipId) {
+      const checked = $(checkboxId).checked;
+      $(chipId).classList.toggle("checked", checked);
+    }
+
+    function updateBrowserUI() {
+      const isChrome = state.selectedBrowser === "chrome";
+      $("seg-chrome").classList.toggle("active", isChrome);
+      $("seg-edge").classList.toggle("active", !isChrome);
+      $("btn-select-browser").textContent = isChrome ? "选择 Chrome 浏览器" : "选择 Edge 浏览器";
+      const curPath = isChrome ? state.chromePath : state.edgePath;
+      const pill = $("browser-path-pill");
+      pill.textContent = curPath || "默认路径";
+      pill.title = curPath || "自动探测默认路径";
+    }
+
+    function updateSaveDirUI() {
+      const el = $("save-dir-display");
+      if (state.saveDir) {
+        el.textContent = state.saveDir;
+        el.title = state.saveDir;
+        el.classList.remove("empty");
+      } else {
+        el.textContent = "未选择保存文件夹";
+        el.title = "点击选择保存文件夹";
+        el.classList.add("empty");
+      }
+    }
+
+    function setStatus(text, color = "green") {
+      const dot = $("status-dot");
+      const label = $("status-text");
+      dot.className = "status-dot" + (color === "red" ? " red" : color === "orange" ? " orange" : "");
+      label.className = color === "red" ? "red" : color === "orange" ? "orange" : "";
+      label.textContent = text;
+      label.title = text;
+    }
+
+    function setDriverVersion(browser, version) {
+      if (browser && browser !== state.selectedBrowser) return;
+      const name = state.selectedBrowser === "chrome" ? "ChromeDriver" : "EdgeDriver";
+      $("driver-version-pill").textContent = `当前 ${name} 版本: ${version}`;
+    }
+
+    function openModal({ level = "info", title = "提示", message = "", confirmId = null }) {
+      state.activeConfirmId = confirmId;
+      const titleEl = $("modal-title");
+      titleEl.className = "modal-title " + (level === "error" ? "error" : "info");
+      titleEl.textContent = (level === "error" ? "⚠ " : "ℹ ") + title;
+      $("modal-body").textContent = message;
+
+      const footer = $("modal-footer");
+      footer.innerHTML = "";
+
+      if (confirmId) {
+        const cancelBtn = document.createElement("button");
+        cancelBtn.className = "btn btn-sm";
+        cancelBtn.textContent = "取消";
+        cancelBtn.onclick = () => closeModal(false);
+
+        const okBtn = document.createElement("button");
+        okBtn.className = "btn btn-primary";
+        okBtn.style.height = "30px";
+        okBtn.textContent = "确定";
+        okBtn.onclick = () => closeModal(true);
+
+        footer.append(cancelBtn, okBtn);
+      } else {
+        if (level === "error") {
+          const copyBtn = document.createElement("button");
+          copyBtn.className = "btn btn-sm";
+          copyBtn.textContent = "复制报错信息";
+          copyBtn.onclick = async () => {
+            try {
+              await navigator.clipboard.writeText(`${title}\n\n${message}`);
+              copyBtn.textContent = "已复制";
+              setTimeout(() => (copyBtn.textContent = "复制报错信息"), 1500);
+            } catch (_) {}
+          };
+          footer.append(copyBtn);
+        }
+        const closeBtn = document.createElement("button");
+        closeBtn.className = "btn btn-primary";
+        closeBtn.style.height = "30px";
+        closeBtn.textContent = "知道了";
+        closeBtn.onclick = () => closeModal(null);
+        footer.append(closeBtn);
+      }
+
+      $("modal-backdrop").classList.add("open");
+    }
+
+    function closeModal(confirmResult) {
+      const cid = state.activeConfirmId;
+      state.activeConfirmId = null;
+      $("modal-backdrop").classList.remove("open");
+      if (cid && window.pywebview && window.pywebview.api) {
+        window.pywebview.api.resolve_confirm(cid, Boolean(confirmResult));
+      }
+    }
+
+    async function persistPrefs() {
+      if (!window.pywebview || !window.pywebview.api) return;
+      await window.pywebview.api.save_preferences({
+        selected_browser: state.selectedBrowser,
+        skip_toc_detection: $("chk-skip-toc").checked,
+        hide_browser: $("chk-hide-browser").checked,
+        output_txt: $("chk-txt").checked,
+        output_epub: $("chk-epub").checked,
+        save_dir: state.saveDir,
+        username: $("input-username").value.trim(),
+        password: $("input-password").value.trim(),
+      });
+    }
+
+    // 后端推送事件入口
+    window.__onBackendEvent = function (ev) {
+      if (!ev || !ev.type) return;
+      switch (ev.type) {
+        case "status":
+          setStatus(ev.text || "", ev.color || "green");
+          break;
+        case "driver_version":
+          setDriverVersion(ev.browser, ev.version);
+          break;
+        case "driver_updating":
+          state.driverUpdating = Boolean(ev.active);
+          $("btn-update-driver").disabled = state.driverUpdating;
+          $("driver-progress-box").classList.toggle("active", state.driverUpdating);
+          if (!state.driverUpdating) {
+            $("driver-progress-fill").style.width = "0%";
+          }
+          break;
+        case "driver_progress":
+          $("driver-progress-box").classList.add("active");
+          $("driver-progress-fill").style.width = `${Math.round((ev.value || 0) * 100)}%`;
+          $("driver-progress-text").textContent = ev.text || "正在更新...";
+          break;
+        case "task_state":
+          state.taskRunning = Boolean(ev.running);
+          $("btn-start").disabled = state.taskRunning;
+          $("btn-start").classList.toggle("loading", state.taskRunning);
+          $("btn-start-text").textContent = state.taskRunning ? "下载中..." : "开始下载";
+          break;
+        case "dialog":
+          openModal({ level: ev.level || "info", title: ev.title || "提示", message: ev.message || "" });
+          break;
+        case "confirm":
+          openModal({ level: "info", title: ev.title || "确认", message: ev.message || "", confirmId: ev.id });
+          break;
+      }
+    };
+
+    function bindInteractions() {
+      ["chrome", "edge"].forEach((b) => {
+        $(`seg-${b}`).addEventListener("click", async () => {
+          if (state.selectedBrowser === b) return;
+          state.selectedBrowser = b;
+          updateBrowserUI();
+          const res = await window.pywebview.api.switch_browser(b);
+          if (res) {
+            state.chromePath = res.chrome_path || "";
+            state.edgePath = res.edge_path || "";
+            updateBrowserUI();
+            setDriverVersion(b, res.driver_version);
+          }
+        });
+      });
+
+      [
+        ["chk-skip-toc", "chip-skip-toc"],
+        ["chk-hide-browser", "chip-hide-browser"],
+        ["chk-txt", "chip-txt"],
+        ["chk-epub", "chip-epub"],
+      ].forEach(([chk, chip]) => {
+        $(chk).addEventListener("change", () => {
+          syncChip(chk, chip);
+          persistPrefs();
+        });
+      });
+
+      $("btn-select-browser").addEventListener("click", async () => {
+        const res = await window.pywebview.api.select_browser_path(state.selectedBrowser);
+        if (res && res.path) {
+          if (state.selectedBrowser === "chrome") state.chromePath = res.path;
+          else state.edgePath = res.path;
+          updateBrowserUI();
+        }
+      });
+
+      $("btn-update-driver").addEventListener("click", async () => {
+        await window.pywebview.api.update_driver(state.selectedBrowser);
+      });
+
+      const pickSaveDir = async () => {
+        const res = await window.pywebview.api.select_download_dir();
+        if (res && res.path) {
+          state.saveDir = res.path;
+          updateSaveDirUI();
+        }
+      };
+      $("btn-save-dir").addEventListener("click", pickSaveDir);
+      $("save-dir-display").addEventListener("click", pickSaveDir);
+
+      $("btn-paste").addEventListener("click", async () => {
+        const res = await window.pywebview.api.paste_clipboard();
+        if (res && res.text) {
+          $("input-url").value = res.text;
+          $("input-url").focus();
+        } else {
+          openModal({ level: "info", title: "提示", message: "剪贴板中没有可用文本。" });
+        }
+      });
+
+      $("btn-toggle-pwd").addEventListener("click", () => {
+        const inp = $("input-password");
+        inp.type = inp.type === "password" ? "text" : "password";
+      });
+
+      $("btn-help").addEventListener("click", () => {
+        openModal({ level: "info", title: "使用帮助", message: state.helpText });
+      });
+
+      $("btn-start").addEventListener("click", async () => {
+        await window.pywebview.api.start_download({
+          url: $("input-url").value.trim(),
+          save_dir: state.saveDir,
+          username: $("input-username").value.trim(),
+          password: $("input-password").value.trim(),
+          selected_browser: state.selectedBrowser,
+          skip_toc_detection: $("chk-skip-toc").checked,
+          hide_browser: $("chk-hide-browser").checked,
+          output_txt: $("chk-txt").checked,
+          output_epub: $("chk-epub").checked,
+        });
+      });
+
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && $("modal-backdrop").classList.contains("open")) {
+          closeModal(false);
+        }
+      });
+    }
+
+    let _initialized = false;
+    async function initApp() {
+      if (_initialized) return;
+      _initialized = true;
+      bindInteractions();
+      const data = await window.pywebview.api.get_init_state();
+      if (!data) return;
+
+      document.title = data.title || "百合会小说下载器";
+      state.helpText = data.help_text || "";
+      state.selectedBrowser = data.config.selected_browser || "edge";
+      state.chromePath = data.config.chrome_path || "";
+      state.edgePath = data.config.edge_path || "";
+      state.saveDir = data.config.save_dir || "";
+
+      if (data.bg_data_uri) {
+        $("bg-layer").style.backgroundImage = `url("${data.bg_data_uri}")`;
+      }
+
+      $("input-username").value = data.config.username || "";
+      $("input-password").value = data.config.password || "";
+      $("chk-skip-toc").checked = Boolean(data.config.skip_toc_detection);
+      $("chk-hide-browser").checked = Boolean(data.config.hide_browser);
+      $("chk-txt").checked = data.config.output_txt !== undefined ? Boolean(data.config.output_txt) : true;
+      $("chk-epub").checked = Boolean(data.config.output_epub);
+
+      syncChip("chk-skip-toc", "chip-skip-toc");
+      syncChip("chk-hide-browser", "chip-hide-browser");
+      syncChip("chk-txt", "chip-txt");
+      syncChip("chk-epub", "chip-epub");
+
+      updateBrowserUI();
+      updateSaveDirUI();
+      setDriverVersion(state.selectedBrowser, data.driver_version || "未找到");
+    }
+
+    if (window.pywebview && window.pywebview.api) {
+      initApp();
+    } else {
+      window.addEventListener("pywebviewready", initApp);
+    }
+  </script>
+</body>
+</html>

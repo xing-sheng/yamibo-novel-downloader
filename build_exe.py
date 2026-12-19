@@ -12,6 +12,7 @@ APP_NAME = APP_DISPLAY_NAME
 PACKAGE_NAME = "yufi_downloader"
 ENTRY_SCRIPT = Path(PACKAGE_NAME) / "start.py"
 RESOURCE_DIR = Path(PACKAGE_NAME) / "resources"
+WEB_DIR = Path(PACKAGE_NAME) / "web"
 
 ONE_FILE = True
 WINDOWED = True
@@ -38,10 +39,19 @@ def build_command(root):
 
     cmd += ["--name", APP_NAME]
 
-    resource_path = root / RESOURCE_DIR
-    if resource_path.exists():
-        add_data = f"{RESOURCE_DIR}{os.pathsep}{RESOURCE_DIR}"
-        cmd += ["--add-data", add_data]
+    # Collect pywebview WebView2 runtime bindings for Windows standalone exe
+    cmd += [
+        "--collect-data", "webview",
+        "--hidden-import", "webview.platforms.edgechromium",
+        "--hidden-import", "webview.platforms.winforms",
+        "--hidden-import", "clr",
+    ]
+
+    for asset_dir in (RESOURCE_DIR, WEB_DIR):
+        asset_path = root / asset_dir
+        if asset_path.exists():
+            add_data = f"{asset_dir}{os.pathsep}{asset_dir}"
+            cmd += ["--add-data", add_data]
 
     cmd.append(str(root / ENTRY_SCRIPT))
     return cmd

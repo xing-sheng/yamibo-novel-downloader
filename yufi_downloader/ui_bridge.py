@@ -1,77 +1,86 @@
+import json
+import logging
 import threading
-import tkinter.messagebox as tk_messagebox
+import uuid
 
-root = None
-label_status = None
-progress_window = None
-progress_bar = None
-progress_label = None
+logger = logging.getLogger(__name__)
 
-
-def bind_main_window(main_root, status_label=None):
-    global root, label_status
-    root = main_root
-    if status_label is not None:
-        label_status = status_label
+_web_window = None
+_pending_confirms = {}
+_confirm_lock = threading.Lock()
 
 
-def bind_status_label(status_label):
-    global label_status
-    label_status = status_label
+def bind_web_window(window):
+    global _web_window
+    _web_window = window
 
 
-def bind_progress_widgets(window=None, bar=None, label=None):
-    global progress_window, progress_bar, progress_label
-    progress_window = window
-    progress_bar = bar
-    progress_label = label
+def emit_event(event_type, payload=None):
+    """线程安全地向前端 WebView 推送事件。"""
+    win = _web_window
+    if win is None:
+        return
+    data = {"type": event_type, **(payload or {})}
+    js = f"window.__onBackendEvent && window.__onBackendEvent({json.dumps(data, ensure_ascii=False)})"
+    try:
+        win.evaluate_js(js)
+    except Exception as e:
+        logger.debug(f"emit_event({event_type}) skipped: {e}")
 
 
 def update_status(text, color="green"):
     clean_text = " ".join(str(text).split())
-    if len(clean_text) > 45:
-        clean_text = clean_text[:45] + "..."
-
-    def _update():
-        if label_status is not None:
-            label_status.configure(text=f"下载状态: {clean_text}", text_color=color)
-        if root is not None:
-            root.update_idletasks()
-    if root is not None:
-        root.after(0, _update)
+    emit_event("status", {"text": clean_text, "color": color})
 
 
 def update_progress(value, text):
-    def _update():
-        if progress_bar is not None:
-            progress_bar.set(value)
-        if progress_label is not None:
-            progress_label.configure(text=text)
-        if progress_window is not None:
-            progress_window.update_idletasks()
-    if root is not None:
-        root.after(0, _update)
+    try:
+        pct = max(0.0, min(1.0, float(value)))
+    except Exception:
+        pct = 0.0
+    emit_event("driver_progress", {"value": pct, "text": str(text)})
 
 
 def show_error(title, message):
-    """线程安全地弹出错误对话框。"""
-    if root is not None:
-        root.after(0, lambda: tk_messagebox.showerror(title, message))
-    else:
-        tk_messagebox.showerror(title, message)
+    emit_event("dialog", {"level": "error", "title": str(title), "message": str(message)})
+
+
+def show_info(title, message):
+    emit_event("dialog", {"level": "info", "title": str(title), "message": str(message)})
+
+
+def notify_driver_version(browser_type, version):
+    emit_event("driver_version", {"browser": browser_type, "version": version})
+
+
+def notify_driver_updating(active):
+    emit_event("driver_updating", {"active": bool(active)})
+
+
+def notify_task_state(running):
+    emit_event("task_state", {"running": bool(running)})
 
 
 def ask_user_confirm(title, message):
-    result = [False]
+    """阻塞当前工作线程，直到用户在前端弹窗中点击确认或取消。"""
+    if _web_window is None:
+        return False
+    req_id = uuid.uuid4().hex
     event = threading.Event()
+    holder = {"event": event, "result": False}
+    with _confirm_lock:
+        _pending_confirms[req_id] = holder
 
-    def _ask():
-        try:
-            result[0] = tk_messagebox.askokcancel(title, message)
-        finally:
-            event.set()
+    emit_event("confirm", {"id": req_id, "title": str(title), "message": str(message)})
+    event.wait()
+    with _confirm_lock:
+        _pending_confirms.pop(req_id, None)
+    return bool(holder["result"])
 
-    if root is not None:
-        root.after(0, _ask)
-        event.wait()
-    return result[0]
+
+def resolve_confirm(req_id, ok):
+    with _confirm_lock:
+        holder = _pending_confirms.get(req_id)
+    if holder is not None:
+        holder["result"] = bool(ok)
+        holder["event"].set()

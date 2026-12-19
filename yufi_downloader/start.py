@@ -7,4 +7,7 @@ PARENT_DIR = os.path.dirname(PACKAGE_DIR)
 if PARENT_DIR not in sys.path:
     sys.path.insert(0, PARENT_DIR)
 
-import yufi_downloader.app  # noqa: F401,E402
+from yufi_downloader.app import main  # noqa: E402
+
+if __name__ == "__main__":
+    main()
