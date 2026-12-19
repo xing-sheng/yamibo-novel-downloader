@@ -151,6 +151,7 @@ class AppApi:
         browser_type = "chrome" if browser_type == "chrome" else "edge"
         self._config["selected_browser"] = browser_type
         save_config(self._config)
+        auto_check_driver_on_startup(browser_type)
         return {
             "chrome_path": self._config.get("chrome_path", ""),
             "edge_path": self._config.get("edge_path", ""),
@@ -175,6 +176,7 @@ class AppApi:
             self._config[key] = chosen
             set_browser_paths(self._config.get("chrome_path", ""), self._config.get("edge_path", ""))
             save_config(self._config)
+            auto_check_driver_on_startup(browser_type)
             return {"path": chosen}
         return {"path": ""}
 

@@ -411,14 +411,16 @@ def start_manual_driver_update(browser_type):
 
 
 def auto_check_driver_on_startup(browser_type):
-    """启动后后台静默检查：仅在缺少驱动或主版本不一致时自动更新，不弹窗打扰用户。"""
+    """后台静默检查（启动或切换浏览器时调用）：仅在缺少驱动或主版本不一致时自动更新，不弹窗打扰用户。"""
     def _worker():
+        if _driver_update_lock.locked():
+            return
         browser_major = get_browser_version(browser_type)
         driver_major = get_driver_major_version(browser_type)
         if not browser_major or driver_major == browser_major:
             return
         logger.info(
-            f"启动静默检测发现驱动不匹配：{browser_type} 浏览器={browser_major}, 本地驱动={driver_major}，开始后台自动更新"
+            f"后台静默检测发现驱动不匹配：{browser_type} 浏览器={browser_major}, 本地驱动={driver_major}，开始后台自动更新"
         )
         notify_driver_updating(True)
         try:
