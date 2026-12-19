@@ -1739,7 +1739,7 @@
       const footer = $("modal-footer");
       footer.innerHTML = "";
 
-      if (confirmId) {
+      if (confirmId || level === "confirm") {
         const cancelBtn = document.createElement("button");
         cancelBtn.className = "btn btn-sm";
         cancelBtn.textContent = "取消";
