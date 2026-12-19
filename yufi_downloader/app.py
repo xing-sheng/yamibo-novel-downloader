@@ -123,7 +123,13 @@ def load_ui_html():
     for path in candidates:
         if os.path.isfile(path):
             with open(path, "r", encoding="utf-8") as f:
-                return f.read()
+                html = f.read()
+            bg_uri = load_background_data_uri()
+            if bg_uri:
+                html = html.replace("__YUFI_BG_DATA_URI__", bg_uri)
+            else:
+                html = html.replace('background-image: url("__YUFI_BG_DATA_URI__");', "")
+            return html
     raise FileNotFoundError("未找到前端界面文件 yufi_downloader/web/index.html")
 
 
@@ -164,6 +170,7 @@ class AppApi:
         self._lock = threading.Lock()
         self._cancel_event = threading.Event()
         self._builtin_mode = None  # None | "login" | "preview"
+        self._mode_token = 0
         self._login_cancel_event = threading.Event()
         self._pending_task = None
         self._draft_url = ""
@@ -243,16 +250,27 @@ class AppApi:
             logger.debug(f"注入内置顶部浮条跳过：{e}")
 
     def _restore_main_ui(self, status_msg=None, status_color="green", resume_pending=False, defer_ms=0):
-        self._builtin_mode = None
-        pending = self._pending_task if resume_pending else None
-        self._pending_task = None
+        with self._lock:
+            self._builtin_mode = None
+            self._mode_token += 1
+            restore_token = self._mode_token
+            pending = self._pending_task if resume_pending else None
+            self._pending_task = None
 
         def _do_restore():
             if defer_ms > 0:
                 time.sleep(defer_ms / 1000.0)
+            if restore_token != self._mode_token:
+                return
             if self._window is not None:
+                try:
+                    self._window.evaluate_js("window.stop && window.stop();")
+                except Exception:
+                    pass
                 self._window.load_html(self._html_content)
-            time.sleep(0.45)
+            time.sleep(0.5)
+            if restore_token != self._mode_token:
+                return
             notify_login_state(self._logged_in, self._logged_user)
             if status_msg and not (self._download_thread and self._download_thread.is_alive()):
                 update_status(status_msg, status_color)
@@ -261,13 +279,23 @@ class AppApi:
 
         threading.Thread(target=_do_restore, daemon=True).start()
 
-    def _start_login_watcher(self):
+    def _start_login_watcher(self, watch_token):
         self._login_cancel_event.clear()
 
         def _watch():
-            while self._builtin_mode == "login" and not self._login_cancel_event.is_set():
+            # 先给目标登录页一点加载时间，避免与尚未完成的跳转竞态
+            time.sleep(0.9)
+            while (
+                self._builtin_mode == "login"
+                and self._mode_token == watch_token
+                and not self._login_cancel_event.is_set()
+            ):
                 time.sleep(0.6)
-                if self._builtin_mode != "login" or self._window is None:
+                if (
+                    self._builtin_mode != "login"
+                    or self._mode_token != watch_token
+                    or self._window is None
+                ):
                     break
                 cur_url = self._window.get_current_url() or ""
                 if "yamibo.com" not in cur_url:
@@ -277,7 +305,7 @@ class AppApi:
                     save_cookie_dict(cookie_map, username=self._config.get("username", ""))
                     session = create_forum_session()
                     ok, logged_user = check_forum_session(session)
-                    if ok:
+                    if ok and self._builtin_mode == "login" and self._mode_token == watch_token:
                         self._logged_in = True
                         self._logged_user = logged_user or self._config.get("username", "")
                         logger.info(f"内置网页登录成功：{self._logged_user}")
@@ -302,7 +330,6 @@ class AppApi:
             "task_running": snap["task_running"],
             "last_status": snap["status"],
             "logs": snap["logs"],
-            "bg_data_uri": load_background_data_uri(),
         }
 
     def clear_logs(self):
@@ -358,15 +385,18 @@ class AppApi:
     def _enter_builtin_login(self, pending_task=None, defer_ms=0):
         if not self._window:
             return
-        self._pending_task = pending_task
-        self._builtin_mode = "login"
+        with self._lock:
+            self._pending_task = pending_task
+            self._builtin_mode = "login"
+            self._mode_token += 1
+            nav_token = self._mode_token
 
         def _nav():
             if defer_ms > 0:
                 time.sleep(defer_ms / 1000.0)
-            if self._window is not None and self._builtin_mode == "login":
+            if self._window is not None and self._builtin_mode == "login" and self._mode_token == nav_token:
                 self._window.load_url(FORUM_LOGIN_URL)
-                self._start_login_watcher()
+                self._start_login_watcher(nav_token)
 
         threading.Thread(target=_nav, daemon=True).start()
 
@@ -400,12 +430,15 @@ class AppApi:
         else:
             show_error("链接格式不支持", "请输入完整链接或包含 novel/编号、thread-编号、tid=编号 的百合会链接。")
             return {"ok": False}
-        self._pending_task = None
-        self._builtin_mode = "preview"
+        with self._lock:
+            self._pending_task = None
+            self._builtin_mode = "preview"
+            self._mode_token += 1
+            nav_token = self._mode_token
 
         def _nav():
             time.sleep(0.06)
-            if self._window is not None and self._builtin_mode == "preview":
+            if self._window is not None and self._builtin_mode == "preview" and self._mode_token == nav_token:
                 self._window.load_url(target)
 
         threading.Thread(target=_nav, daemon=True).start()

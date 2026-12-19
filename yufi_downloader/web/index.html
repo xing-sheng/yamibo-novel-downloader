@@ -41,6 +41,7 @@
     #bg-layer {
       position: fixed;
       inset: 0;
+      background-image: url("__YUFI_BG_DATA_URI__");
       background-size: cover;
       background-position: center center;
       background-repeat: no-repeat;
@@ -1286,7 +1287,16 @@
       if (_initialized) return;
       _initialized = true;
       bindInteractions();
-      const data = await window.pywebview.api.get_init_state();
+
+      let data = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          data = await window.pywebview.api.get_init_state();
+          if (data) break;
+        } catch (_) {
+          await new Promise((r) => setTimeout(r, 180));
+        }
+      }
       if (!data) return;
 
       document.title = data.title || "百合会小说下载器";
@@ -1295,9 +1305,6 @@
       state.loggedIn = Boolean(data.logged_in);
       state.loggedUser = data.logged_user || "";
 
-      if (data.bg_data_uri) {
-        $("bg-layer").style.backgroundImage = `url("${data.bg_data_uri}")`;
-      }
       if (data.draft_url) {
         $("input-url").value = data.draft_url;
       }
