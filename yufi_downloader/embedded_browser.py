@@ -1,5 +1,7 @@
 import logging
+import mimetypes
 import os
+import re
 import threading
 import time
 from urllib.parse import quote, urlparse
@@ -52,6 +54,8 @@ class EmbeddedBrowserPanel:
         self._is_open = False
         self._suspended = False
         self._pending_nav_timer = None
+        self._bg_filter_installed = False
+        self._bg_mapped_path = ""
         self._dock_phys_h = 285
         self._saved_form_size = None
         self._expanded_for_browser = False
@@ -545,10 +549,10 @@ class EmbeddedBrowserPanel:
         self._run_on_ui(_ui_apply)
 
     def map_local_background_url(self, abs_path):
-        """通过 WebView2 进程内虚拟域名映射直读本地原图/动图/视频（零端口、零压缩、无 2MB 限制）。"""
+        """通过 WebView2 进程内 WebResourceRequested 流式直读本地原图/动图/视频（零端口、零压缩、无 2MB 限制，支持视频 Range 播放）。"""
         if os.name != "nt" or not abs_path or not os.path.isfile(abs_path):
             return ""
-        folder_abs = os.path.dirname(os.path.abspath(abs_path))
+        self._bg_mapped_path = os.path.abspath(abs_path)
         filename = os.path.basename(abs_path)
         result_box = {"url": ""}
 
@@ -557,15 +561,82 @@ class EmbeddedBrowserPanel:
             if ui_wv is None or ui_wv.CoreWebView2 is None:
                 return
             try:
-                from Microsoft.Web.WebView2.Core import CoreWebView2HostResourceAccessKind
-                ui_wv.CoreWebView2.SetVirtualHostNameToFolderMapping(
-                    "yufi-bg.local",
-                    folder_abs,
-                    CoreWebView2HostResourceAccessKind.Allow,
-                )
+                if not self._bg_filter_installed:
+                    from System.IO import FileMode, FileAccess, FileShare, FileStream, MemoryStream
+                    from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext
+
+                    core = ui_wv.CoreWebView2
+                    core.AddWebResourceRequestedFilter("https://yufi-bg.local/*", CoreWebView2WebResourceContext.All)
+
+                    mime_map = {
+                        ".jpg": "image/jpeg",
+                        ".jpeg": "image/jpeg",
+                        ".png": "image/png",
+                        ".gif": "image/gif",
+                        ".webp": "image/webp",
+                        ".apng": "image/apng",
+                        ".avif": "image/avif",
+                        ".bmp": "image/bmp",
+                        ".mp4": "video/mp4",
+                        ".webm": "video/webm",
+                    }
+
+                    def _on_bg_request(sender, args):
+                        try:
+                            cur_path = self._bg_mapped_path
+                            if not cur_path or not os.path.isfile(cur_path):
+                                args.Response = core.Environment.CreateWebResourceResponse(None, 404, "Not Found", "")
+                                return
+                            ext = os.path.splitext(cur_path)[1].lower()
+                            ctype = mime_map.get(ext) or mimetypes.guess_type(cur_path)[0] or "application/octet-stream"
+                            total_size = os.path.getsize(cur_path)
+
+                            range_header = ""
+                            try:
+                                if args.Request.Headers.Contains("Range"):
+                                    range_header = str(args.Request.Headers.GetHeader("Range") or "")
+                            except Exception:
+                                pass
+
+                            m = re.match(r"bytes=(\d*)-(\d*)", range_header.strip()) if range_header else None
+                            if m and total_size > 0:
+                                start = int(m.group(1)) if m.group(1) else 0
+                                end = int(m.group(2)) if m.group(2) else (total_size - 1)
+                                start = max(0, min(start, total_size - 1))
+                                end = max(start, min(end, total_size - 1))
+                                length = end - start + 1
+                                with open(cur_path, "rb") as f:
+                                    f.seek(start)
+                                    chunk = f.read(length)
+                                ms = MemoryStream(chunk)
+                                headers = (
+                                    f"Content-Type: {ctype}\r\n"
+                                    f"Accept-Ranges: bytes\r\n"
+                                    f"Content-Range: bytes {start}-{end}/{total_size}\r\n"
+                                    f"Content-Length: {len(chunk)}\r\n"
+                                    "Access-Control-Allow-Origin: *\r\n"
+                                    "Cache-Control: no-store"
+                                )
+                                args.Response = core.Environment.CreateWebResourceResponse(ms, 206, "Partial Content", headers)
+                            else:
+                                fs = FileStream(cur_path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)
+                                headers = (
+                                    f"Content-Type: {ctype}\r\n"
+                                    f"Accept-Ranges: bytes\r\n"
+                                    f"Content-Length: {total_size}\r\n"
+                                    "Access-Control-Allow-Origin: *\r\n"
+                                    "Cache-Control: no-store"
+                                )
+                                args.Response = core.Environment.CreateWebResourceResponse(fs, 200, "OK", headers)
+                        except Exception as e:
+                            logger.debug(f"提供本地背景资源失败：{e}")
+
+                    core.WebResourceRequested += _on_bg_request
+                    self._bg_filter_installed = True
+
                 result_box["url"] = f"https://yufi-bg.local/{quote(filename)}?t={int(time.time() * 1000)}"
             except Exception as e:
-                logger.warning(f"设置 WebView2 背景虚拟路径映射失败：{e}")
+                logger.warning(f"设置 WebView2 背景虚拟路径拦截失败：{e}")
 
         self._run_on_ui(_ui_map)
         return result_box["url"]
