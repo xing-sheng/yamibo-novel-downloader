@@ -1142,12 +1142,13 @@ def main():
     icon_path = get_app_icon_path()
     storage_dir = get_data_file_path("webview_data")
 
-    min_w, min_h = 580, 380
+    min_w, min_h = 620, 400
+    default_w, default_h = 1040, 640
     try:
-        saved_w = max(min_w, int(config.get("window_width", 780)))
-        saved_h = max(min_h, int(config.get("window_height", 470)))
+        saved_w = max(min_w, int(config.get("window_width", default_w)))
+        saved_h = max(min_h, int(config.get("window_height", default_h)))
     except (TypeError, ValueError):
-        saved_w, saved_h = 780, 470
+        saved_w, saved_h = default_w, default_h
     saved_maximized = bool(config.get("window_maximized", False))
 
     win_state = {
