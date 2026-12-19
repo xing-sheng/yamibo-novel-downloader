@@ -466,6 +466,60 @@
       font-size: 11.5px;
     }
 
+    /* 论坛抓取模式双选分段胶囊：[ 按目录 | 全楼层 ] */
+    .seg-toggle {
+      display: inline-flex;
+      align-items: center;
+      height: 29px;
+      padding: 2px;
+      gap: 2px;
+      border-radius: 9px;
+      background: rgba(18, 24, 40, 0.48);
+      backdrop-filter: blur(10px) saturate(140%);
+      -webkit-backdrop-filter: blur(10px) saturate(140%);
+      border: 1.5px solid rgba(255, 255, 255, 0.52);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+      flex-shrink: 0;
+    }
+
+    .seg-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: rgba(235, 242, 255, 0.74);
+      height: 100%;
+      padding: 0 9px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 500;
+      font-family: inherit;
+      white-space: nowrap;
+      cursor: pointer;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.82), 0 0 2px rgba(0, 0, 0, 0.6);
+      transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease, transform 0.1s ease;
+    }
+
+    .seg-btn:hover {
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .seg-btn:active {
+      transform: scale(0.97);
+    }
+
+    .seg-btn.active {
+      background: rgba(58, 128, 255, 0.78);
+      border-color: rgba(190, 220, 255, 0.85);
+      color: #ffffff;
+      box-shadow: 0 1px 5px rgba(0, 0, 0, 0.30);
+    }
+
+    .seg-btn.active:hover {
+      background: rgba(74, 142, 255, 0.88);
+      border-color: rgba(215, 234, 255, 0.96);
+    }
+
     /* 第 2 行：URL（左）与保存位置（右）并排一行 */
     .form-stack {
       display: grid;
@@ -1584,10 +1638,10 @@
         </div>
 
         <div class="toggles-group">
-          <label class="toggle-chip" id="chip-smart-toc" title="仅对论坛帖子生效（新站小说不受影响）。默认点亮：智能识别作者目录精准分章并过滤无关楼层；若发现漏章或顺序异常，取消点亮即可改为抓取作者全部楼层">
-            <input type="checkbox" id="chk-smart-toc" />
-            <span>智能目录</span>
-          </label>
+          <div class="seg-toggle" id="seg-forum-mode" role="group" aria-label="论坛抓取模式" title="仅对论坛帖子生效（新站小说不受影响）">
+            <button type="button" class="seg-btn active" id="btn-mode-toc" title="仅对论坛帖子生效（默认推荐）：自动识别作者目录精准分章，并过滤插画、碎碎念等无关楼层">按目录</button>
+            <button type="button" class="seg-btn" id="btn-mode-all" title="仅对论坛帖子生效：强制抓取作者全部楼层（适合作者未更新目录或下载漏章时切换）">全楼层</button>
+          </div>
           <label class="toggle-chip" id="chip-txt">
             <input type="checkbox" id="chk-txt" />
             <span>TXT</span>
@@ -1660,7 +1714,7 @@
           <ul class="help-list">
             <li><b>论坛登录</b>：下载论坛帖子前需先登录。点击「内置网页登录」在上方百合会官方页面完成登录即可，软件不保存任何明文密码，登录态会自动保留（未登录时直接点下载，也会自动弹出登录页并在登录后继续下载）。</li>
             <li><b>边逛边下</b>：点击「打开百合会」会在窗口上方展开内置网页，点亮「自动识别填充」后浏览到小说目录页或论坛帖子会自动替换下方链接（未点亮时也可点绿色识别条自动填入）。</li>
-            <li><b>智能目录</b>：仅对论坛帖子生效，新站小说不受影响。默认点亮，自动识别作者目录以精准分章并过滤插画、碎碎念等无关楼层；若遇到作者未更新目录或下载结果异常漏章，取消点亮此项即可改为按作者全部楼层抓取。</li>
+            <li><b>按目录 / 全楼层</b>：仅对论坛帖子生效，新站小说不受影响。默认选中「按目录」，自动识别作者目录以精准分章并过滤插画、碎碎念等无关楼层；若遇到作者未更新目录或下载结果异常漏章，切换到「全楼层」即可改为按作者全部楼层抓取。</li>
             <li><b>新站下载</b>：新站小说无需登录，直接浏览或粘贴含 <code class="url-code">novel/编号</code> 的目录页链接即可高速并发下载。</li>
             <li><b>书库管理</b>：点击右上角「书库」可直接管理下载目录中的小说，支持对已记录原链接的书一键检测并追更。</li>
             <li><b>隐藏菜单</b>：点击窗口右下角 <code class="url-code">▾</code> 小角标可收起下方菜单，方便大视野浏览网页与书库。</li>
@@ -1754,6 +1808,7 @@
   <script>
     const state = {
       saveDir: "",
+      skipTocDetection: false,
       loggedIn: false,
       loggedUser: "",
       savedAccounts: [],
@@ -2063,12 +2118,20 @@
       if (!window.pywebview || !window.pywebview.api) return;
       await window.pywebview.api.save_preferences({
         draft_url: $("input-url").value.trim(),
-        skip_toc_detection: !$("chk-smart-toc").checked,
+        skip_toc_detection: Boolean(state.skipTocDetection),
         output_txt: $("chk-txt").checked,
         output_epub: $("chk-epub").checked,
         auto_fill_url: $("chk-auto-fill").checked,
         save_dir: state.saveDir,
       });
+    }
+
+    function syncForumModeUI() {
+      const skip = Boolean(state.skipTocDetection);
+      $("btn-mode-toc").classList.toggle("active", !skip);
+      $("btn-mode-all").classList.toggle("active", skip);
+      $("btn-mode-toc").setAttribute("aria-pressed", String(!skip));
+      $("btn-mode-all").setAttribute("aria-pressed", String(skip));
     }
 
     function appendLogLine(ts, level, text) {
@@ -2720,8 +2783,20 @@
     };
 
     function bindInteractions() {
+      $("btn-mode-toc").addEventListener("click", () => {
+        if (!state.skipTocDetection) return;
+        state.skipTocDetection = false;
+        syncForumModeUI();
+        persistPrefs();
+      });
+      $("btn-mode-all").addEventListener("click", () => {
+        if (state.skipTocDetection) return;
+        state.skipTocDetection = true;
+        syncForumModeUI();
+        persistPrefs();
+      });
+
       [
-        ["chk-smart-toc", "chip-smart-toc"],
         ["chk-txt", "chip-txt"],
         ["chk-epub", "chip-epub"],
       ].forEach(([chk, chip]) => {
@@ -2999,7 +3074,7 @@
         await window.pywebview.api.start_download({
           url: $("input-url").value.trim(),
           save_dir: state.saveDir,
-          skip_toc_detection: !$("chk-smart-toc").checked,
+          skip_toc_detection: Boolean(state.skipTocDetection),
           output_txt: $("chk-txt").checked,
           output_epub: $("chk-epub").checked,
         });
@@ -3077,12 +3152,12 @@
         $("input-url").value = savedDraftUrl;
       }
 
-      $("chk-smart-toc").checked = !Boolean(data.config.skip_toc_detection);
+      state.skipTocDetection = Boolean(data.config.skip_toc_detection);
       $("chk-txt").checked = data.config.output_txt !== undefined ? Boolean(data.config.output_txt) : true;
       $("chk-epub").checked = Boolean(data.config.output_epub);
       $("chk-auto-fill").checked = Boolean(data.config.auto_fill_url);
 
-      syncChip("chk-smart-toc", "chip-smart-toc");
+      syncForumModeUI();
       syncChip("chk-txt", "chip-txt");
       syncChip("chk-epub", "chip-epub");
       syncChip("chk-auto-fill", "chip-auto-fill");

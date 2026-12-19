@@ -777,7 +777,7 @@ def handle_forum_url(
         base_name = f"{clean_filename(title)}_{clean_filename(author)}"
 
         if skip_toc_detection:
-            logger.info("已关闭「智能目录」，直接按作者全部楼层抓取")
+            logger.info("当前为「全楼层」模式，直接按作者全部楼层抓取")
             toc_items = []
         else:
             toc_items = extract_toc_links_from_first_author_post(soupt, author, current_tid=tid, max_page=max_page)
