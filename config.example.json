@@ -1,0 +1,15 @@
+{
+    "chrome_path": "",
+    "edge_path": "",
+    "hide_browser": false,
+    "selected_browser": "edge",
+    "skip_first_post": true,
+    "save_dir": "",
+    "username": "",
+    "password": "",
+    "manual_login": false,
+    "attach_browser": false,
+    "output_txt": true,
+    "output_epub": false,
+    "skip_toc_detection": false
+}

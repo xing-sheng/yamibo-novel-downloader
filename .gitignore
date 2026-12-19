@@ -1,0 +1,36 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Sensitive local config & runtime files (contains account credentials!)
+config.json
+*.log
+crawl_log.log
+
+# Browser drivers (auto-downloaded by the app)
+chromedriver.exe
+msedgedriver.exe
+chromedriver
+msedgedriver
+Driver_Notes/
+
+# PyInstaller build artifacts & local release backups
+build/
+dist/
+*.spec
+releases_backup/
+
+# Python caches & temporary directories
+__pycache__/
+*.py[cod]
+*$py.class
+.tmp_pip*/
+_epub_images/
+_epub_covers/
+
+# IDE & OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
