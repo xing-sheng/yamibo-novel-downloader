@@ -925,7 +925,6 @@
           <span class="status-dot" id="status-dot"></span>
           <span id="status-text">等待开始</span>
         </div>
-        <button class="btn btn-sm" id="btn-preview-url" style="height: 34px;" title="在软件内置网页中直接打开当前链接查看页面实际情况">查看原帖</button>
         <button class="btn btn-sm" id="btn-toggle-log" style="height: 34px;" title="展开或收起实时抓取日志">
           <span class="badge-dot" id="log-badge-dot"></span>
           <span>日志</span>
@@ -1397,10 +1396,6 @@
       $("btn-stop").addEventListener("click", async () => {
         $("btn-stop").disabled = true;
         await window.pywebview.api.cancel_download();
-      });
-
-      $("btn-preview-url").addEventListener("click", async () => {
-        await window.pywebview.api.open_builtin_preview($("input-url").value.trim());
       });
 
       $("btn-toggle-log").addEventListener("click", () => toggleLogDrawer());
