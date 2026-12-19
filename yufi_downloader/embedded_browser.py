@@ -8,9 +8,9 @@ from urllib.parse import quote, urlparse
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_BROWSE_URL = "https://bbs.yamibo.com/forum-49-1.html"
 NEW_SITE_HOME_URL = "https://www.yamibo.com/site/novel"
 FORUM_HOME_URL = "https://bbs.yamibo.com/forum-49-1.html"
+DEFAULT_BROWSE_URL = NEW_SITE_HOME_URL
 
 TAB_DEFAULTS = {
     "forum": FORUM_HOME_URL,
@@ -50,7 +50,7 @@ class EmbeddedBrowserPanel:
             "forum": {"wv": None, "ready": False, "pending_url": None, "url": ""},
             "new_site": {"wv": None, "ready": False, "pending_url": None, "url": ""},
         }
-        self._active_tab = "forum"
+        self._active_tab = "new_site"
         self._is_open = False
         self._suspended = False
         self._pending_nav_timer = None

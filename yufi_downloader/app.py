@@ -360,6 +360,7 @@ class AppApi:
         self._logged_in = False
         self._logged_user = get_saved_cookie_username()
         self._browser_restored = False
+        self._redirect_forum_home_after_login = False
         self._config_lock = threading.Lock()
 
     @staticmethod
@@ -428,6 +429,10 @@ class AppApi:
                 if not was_logged_in:
                     logger.info(f"内置浏览器检测到论坛登录成功：{logged_user or '已登录'}")
                     update_status(f"论坛已登录：{logged_user}" if logged_user else "论坛已登录（Cookie 已保存）")
+                should_redirect_forum = self._redirect_forum_home_after_login
+                self._redirect_forum_home_after_login = False
+                if should_redirect_forum and self._browser_panel and self._browser_panel.is_open:
+                    self._browser_panel.switch_tab("forum", url=FORUM_HOME_URL)
                 pending = self._pending_task
                 self._pending_task = None
                 if pending:
@@ -689,6 +694,7 @@ class AppApi:
                 notify_login_state(False, "")
             update_status(f"账号 {uname} 登录态已失效，请重新登录", "orange")
             if self._browser_panel:
+                self._redirect_forum_home_after_login = True
                 self._browser_panel.clear_forum_cookies_and_open(FORUM_LOGIN_URL)
             return {
                 "ok": False,
@@ -738,6 +744,7 @@ class AppApi:
         if not self._browser_panel:
             return {"ok": False}
         self._pending_task = None
+        self._redirect_forum_home_after_login = True
         if force_switch or self._logged_in:
             deactivate_current_account()
             self._logged_in = False
@@ -752,9 +759,10 @@ class AppApi:
     def open_builtin_preview(self, raw_url=""):
         if not self._browser_panel:
             return {"ok": False}
+        self._redirect_forum_home_after_login = False
         raw = (raw_url or "").strip()
         if not raw:
-            self._browser_panel.open(FORUM_HOME_URL)
+            self._browser_panel.open(DEFAULT_BROWSE_URL)
             return {"ok": True}
         site_kind, normalized = parse_yamibo_target(raw)
         if site_kind:
@@ -855,6 +863,7 @@ class AppApi:
     def library_open_source(self, url=""):
         if not self._browser_panel or not url:
             return {"ok": False}
+        self._redirect_forum_home_after_login = False
         self._browser_panel.open(url)
         return {"ok": True}
 
@@ -1115,6 +1124,7 @@ class AppApi:
 
         if need_builtin_login and self._browser_panel:
             self._pending_task = task
+            self._redirect_forum_home_after_login = True
             self._browser_panel.open(FORUM_LOGIN_URL)
             update_status("请在上方内置页面登录百合会，登录后将自动继续下载", "orange")
 
