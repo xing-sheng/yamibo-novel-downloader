@@ -17,8 +17,12 @@ def resource_path(relative_path):
 
 def load_config():
     if os.path.exists(CONFIG_FILE):
-        with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
-            return json.load(f)
+        try:
+            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                return data if isinstance(data, dict) else {}
+        except (json.JSONDecodeError, OSError) as e:
+            logger.warning(f"读取配置文件失败，将使用默认配置：{e}")
     return {}
 
 
@@ -85,5 +89,9 @@ def find_browser_executable(browser_type, manual_path=""):
                     continue
         except Exception:
             pass
+
+    which_hit = shutil.which(browser_exe) or shutil.which(browser_type)
+    if which_hit and os.path.isfile(which_hit):
+        return which_hit
 
     return None

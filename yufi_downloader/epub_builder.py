@@ -192,7 +192,7 @@ def build_epub(book_title, author, content, output_path, chapter_titles=None, co
     ])
 
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
-    with zipfile.ZipFile(output_path, "w") as epub:
+    with zipfile.ZipFile(output_path, "w", compression=zipfile.ZIP_DEFLATED) as epub:
         epub.writestr("mimetype", "application/epub+zip", compress_type=zipfile.ZIP_STORED)
         epub.writestr(
             "META-INF/container.xml",

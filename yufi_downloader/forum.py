@@ -18,6 +18,7 @@ from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
+from .driver_update import ensure_driver_ready
 from .epub_builder import build_epub
 from .error_messages import format_user_error
 from .login import forum_login_required, get_page_text, login_bbs_with_popup
@@ -758,7 +759,10 @@ def handle_forum_url(url, save_dir, username, password, browser_type, chrome_pat
         logger.info("===== 开始爬取 =====")
         update_status("正在初始化浏览器...")
 
-        # ========== 1. 强制指定驱动路径 ==========
+        # ========== 1. 自动校验并按需更新匹配版本的浏览器驱动 ==========
+        update_status("正在检查浏览器驱动版本...")
+        ensure_driver_ready(browser_type, interactive=False, raise_on_error=True)
+
         # 驱动必须放在：脚本/EXE 同级目录！
         driver_path = os.path.join(app_dir, driver_exe)
         expected_path = os.path.abspath(driver_path)

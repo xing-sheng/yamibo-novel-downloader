@@ -15,7 +15,7 @@ from tkinter import filedialog
 from . import driver_update as driver_update_module
 from .constants import APP_DISPLAY_NAME, CURRENT_VERSION, HELP_TEXT, NEW_SITE_MAX_WORKERS
 from .driver_update import (
-    get_local_driver_version, select_chrome_path, select_edge_path, update_driver,
+    auto_check_driver_on_startup, get_local_driver_version, select_chrome_path, select_edge_path, update_driver,
 )
 from .epub_builder import build_epub
 from .error_messages import format_user_error
@@ -94,14 +94,14 @@ def download_novel_task(url, save_dir, username, password):
         if "https://www.yamibo.com/novel/" in url:
             if not (chapters := get_chapter_links(url)):
                 update_status("未找到章节", "red")
-                tk_messagebox.showerror("错误", "未找到章节")
+                show_error("未找到章节", "未能从该目录页解析到章节列表，请确认粘贴的是百合会新站小说目录页链接。")
                 return
             os.makedirs(save_dir, exist_ok=True)
             total_chapters = len(chapters)
             chapter_results = fetch_chapters_concurrently(chapters, max_workers=NEW_SITE_MAX_WORKERS)
             if not chapter_results:
                 update_status("章节下载失败", "red")
-                tk_messagebox.showerror("错误", "没有成功下载任何章节")
+                show_error("下载失败", "所有章节均下载失败，请检查网络连接或稍后重试（详情见 crawl_log.log）。")
                 return
 
             novel_text = "\n\n\n\n========================\n\n\n\n".join(item["text"].strip() for item in chapter_results if item.get("text"))
@@ -124,7 +124,7 @@ def download_novel_task(url, save_dir, username, password):
             
             if not username or not password:
                 update_status("用户名/密码为空", "red")
-                tk_messagebox.showerror("错误", "百合会论坛爬取需要填写用户名和密码！")
+                show_error("缺少账号信息", "下载百合会论坛文章需要填写用户名和密码。")
                 return
             handle_forum_url(
                 url,
@@ -143,7 +143,7 @@ def download_novel_task(url, save_dir, username, password):
         else:
             print(url)
             update_status("不支持的URL格式", "red")
-            tk_messagebox.showerror("错误", "不支持的URL格式")
+            show_error("链接格式不支持", "仅支持百合会新站目录页（www.yamibo.com/novel/...）或百合会论坛帖子链接（bbs.yamibo.com/...）。")
     except Exception as e:
         logger.error(f"下载任务异常：{e}\n{traceback.format_exc()}")
         app_dir = os.path.dirname(sys.executable) if hasattr(sys, '_MEIPASS') else os.getcwd()
@@ -547,6 +547,7 @@ def on_closing():
 
 
 root.protocol("WM_DELETE_WINDOW", on_closing)
+root.after(600, auto_check_driver_on_startup)
 
 root.mainloop()
 

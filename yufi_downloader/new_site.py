@@ -28,37 +28,31 @@ def get_new_site_headers(referer=None):
 
 def get_chapter_links(url):
     base_url = "https://www.yamibo.com"
-    try:
-        update_status("正在获取章节链接...")
-        response = requests.get(url, headers=get_new_site_headers(), timeout=15)
-        logger.info(f"新站目录页状态码：{response.status_code}")
-        if response.status_code == 200:
-            soup = BeautifulSoup(response.text, "lxml")
-            chapters = []
-            seen_urls = set()
-            for link in soup.select("a[href^='/novel/view-chapter']"):
-                chapter_url = urljoin(base_url, link["href"])
-                if chapter_url in seen_urls:
-                    continue
-                seen_urls.add(chapter_url)
-                chapter_title = re.sub(r'\s+', ' ', link.get_text(" ", strip=True)).strip()
-                chapters.append({
-                    "url": chapter_url,
-                    "title": chapter_title or f"章节{len(chapters) + 1}",
-                })
-            update_status(f"找到 {len(chapters)} 个章节")
-            return chapters
-        update_status(f"获取目录失败：HTTP {response.status_code}", "red")
-    except Exception as e:
-        update_status(f"获取章节链接失败: {e}", "red")
-        print(f"获取章节链接失败: {e}")
-    return []
+    update_status("正在获取章节链接...")
+    response = requests.get(url, headers=get_new_site_headers(), timeout=15)
+    logger.info(f"新站目录页状态码：{response.status_code}")
+    response.raise_for_status()
+    soup = BeautifulSoup(response.text, "html.parser")
+    chapters = []
+    seen_urls = set()
+    for link in soup.select("a[href^='/novel/view-chapter']"):
+        chapter_url = urljoin(base_url, link["href"])
+        if chapter_url in seen_urls:
+            continue
+        seen_urls.add(chapter_url)
+        chapter_title = re.sub(r'\s+', ' ', link.get_text(" ", strip=True)).strip()
+        chapters.append({
+            "url": chapter_url,
+            "title": chapter_title or f"章节{len(chapters) + 1}",
+        })
+    update_status(f"找到 {len(chapters)} 个章节")
+    return chapters
 
 def download_new_site_cover(url, save_dir, book_title):
     try:
         response = requests.get(url, headers=get_new_site_headers(), timeout=15)
         response.raise_for_status()
-        soup = BeautifulSoup(response.text, "lxml")
+        soup = BeautifulSoup(response.text, "html.parser")
         img = soup.select_one("div.col-md-3 img.img-responsive[src^='/covern/']") or soup.select_one("img.img-responsive[src*='/covern/']")
         if not img:
             return None
@@ -90,7 +84,7 @@ def download_chapter(url, file_path, chapter_idx, total_chapters):
         update_status(f"正在下载第 {chapter_idx}/{total_chapters} 章")
         response = requests.get(url, headers=get_new_site_headers(referer="https://www.yamibo.com/"), timeout=15)
         if response.status_code == 200:
-            soup = BeautifulSoup(response.text, "lxml")
+            soup = BeautifulSoup(response.text, "html.parser")
             title = soup.title.string
             panel_body = soup.find("div", class_="panel-body")
             if panel_body:
@@ -122,7 +116,7 @@ def fetch_chapter_content(chapter, chapter_idx, total_chapters, retries=2):
             sleep(random.uniform(0.2, 0.7))
             response = requests.get(url, headers=get_new_site_headers(referer="https://www.yamibo.com/"), timeout=15)
             response.raise_for_status()
-            soup = BeautifulSoup(response.text, "lxml")
+            soup = BeautifulSoup(response.text, "html.parser")
 
             book_title = ""
             breadcrumb = soup.find("ul", class_="breadcrumb")
