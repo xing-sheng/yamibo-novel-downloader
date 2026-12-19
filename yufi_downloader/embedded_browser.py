@@ -1,6 +1,7 @@
 import logging
 import os
 import threading
+from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -8,12 +9,30 @@ DEFAULT_BROWSE_URL = "https://bbs.yamibo.com/forum-49-1.html"
 NEW_SITE_HOME_URL = "https://www.yamibo.com/site/novel"
 FORUM_HOME_URL = "https://bbs.yamibo.com/forum-49-1.html"
 
+TAB_DEFAULTS = {
+    "forum": FORUM_HOME_URL,
+    "new_site": NEW_SITE_HOME_URL,
+}
+
+
+def classify_site_tab(url):
+    try:
+        host = (urlparse(url or "").netloc or "").lower()
+    except Exception:
+        return None
+    if "bbs.yamibo.com" in host:
+        return "forum"
+    if "yamibo.com" in host:
+        return "new_site"
+    return None
+
 
 class EmbeddedBrowserPanel:
-    """在 pywebview 主 WinForms 窗口上半区挂载第二个共享环境的 Edge WebView2。
+    """在 pywebview 主 WinForms 窗口上半区挂载「论坛 / 新站」双标签懒加载 Edge WebView2。
 
     - 收起状态：主 UI WebView 占满全屏（完整展示二次元背景图与底部控制坞）。
-    - 展开状态：顶部为可自由浏览百合会的内置浏览器，中间为可拖拽分隔条，底部固定保留下载器控制栏。
+    - 展开状态：上方按需懒加载「论坛」与「新站」两个独立 WebView2 标签页（共享同一 Cookie 环境），
+      切换站点时仅切换显隐，零刷新、完整保留滚动位置与各自独立的前进/后退历史；下方固定保留下载器控制栏。
     """
 
     def __init__(self, pywebview_window, on_url_change=None, on_cookies_ready=None, on_state_change=None):
@@ -23,13 +42,13 @@ class EmbeddedBrowserPanel:
         self._on_state_change = on_state_change
 
         self._lock = threading.Lock()
-        self._bwv = None
         self._splitter = None
-        self._ready = False
-        self._initializing = False
-        self._pending_url = None
+        self._tabs = {
+            "forum": {"wv": None, "ready": False, "pending_url": None, "url": ""},
+            "new_site": {"wv": None, "ready": False, "pending_url": None, "url": ""},
+        }
+        self._active_tab = "forum"
         self._is_open = False
-        self._current_url = ""
         self._dock_phys_h = 285
         self._saved_form_size = None
         self._expanded_for_browser = False
@@ -39,8 +58,15 @@ class EmbeddedBrowserPanel:
         return self._is_open
 
     @property
+    def active_tab(self):
+        return self._active_tab
+
+    @property
     def current_url(self):
-        return self._current_url
+        tab = self._tabs.get(self._active_tab)
+        if not tab:
+            return ""
+        return tab["url"] or tab["pending_url"] or ""
 
     def _get_form_and_ui_wv(self):
         if os.name != "nt" or self._window is None:
@@ -62,133 +88,182 @@ class EmbeddedBrowserPanel:
 
     def _get_dpi_scale(self, form):
         try:
+            import ctypes
+            hwnd = int(form.Handle.ToInt64())
+            dpi = ctypes.windll.user32.GetDpiForWindow(hwnd)
+            if dpi and dpi >= 96:
+                return max(1.0, float(dpi) / 96.0)
+        except Exception:
+            pass
+        try:
             dpi = getattr(form, "DeviceDpi", 96) or 96
             return max(1.0, float(dpi) / 96.0)
         except Exception:
             return 1.0
 
     def _compute_dock_pixels(self, form):
-        max_allowed = max(220, int(form.ClientSize.Height * 0.65))
-        return max(180, min(int(self._dock_phys_h), max_allowed))
+        max_allowed = max(180, int(form.ClientSize.Height * 0.65))
+        return max(160, min(int(self._dock_phys_h), max_allowed))
 
-    def open(self, url=None):
+    def _ensure_splitter(self, form):
+        if self._splitter is not None:
+            return self._splitter
+        import System.Drawing as Drawing
+        import System.Windows.Forms as WinForms
+
+        splitter = WinForms.Splitter()
+        splitter.Dock = WinForms.DockStyle.Bottom
+        splitter.Height = 5
+        splitter.BackColor = Drawing.Color.FromArgb(255, 42, 52, 78)
+        form.Controls.Add(splitter)
+        self._splitter = splitter
+        return splitter
+
+    def _ensure_tab_webview(self, form, ui_wv, tab_key, initial_url):
+        tab = self._tabs[tab_key]
+        if tab["wv"] is not None:
+            return tab
+
+        import System.Drawing as Drawing
+        import System.Windows.Forms as WinForms
+        from Microsoft.Web.WebView2.WinForms import WebView2
+
+        bwv = WebView2()
+        bwv.Dock = WinForms.DockStyle.Fill
+        bwv.DefaultBackgroundColor = Drawing.Color.FromArgb(255, 20, 24, 36)
+        bwv.Visible = False
+        form.Controls.Add(bwv)
+
+        tab["wv"] = bwv
+        tab["ready"] = False
+        tab["pending_url"] = initial_url
+
+        def _on_ready(sender, args, _tab_key=tab_key, _tab=tab, _bwv=bwv):
+            if not args.IsSuccess:
+                logger.error(f"内置浏览标签 [{_tab_key}] 初始化失败：{args.InitializationException}")
+                return
+            _tab["ready"] = True
+            core = _bwv.CoreWebView2
+
+            def _on_new_window(s, e):
+                try:
+                    e.Handled = True
+                    if e.Uri:
+                        s.Navigate(e.Uri)
+                except Exception:
+                    pass
+
+            def _on_source_changed(s, e):
+                try:
+                    new_url = str(s.Source or "")
+                    _tab["url"] = new_url
+                    if self._active_tab == _tab_key and self._on_url_change:
+                        threading.Thread(target=self._on_url_change, args=(new_url,), daemon=True).start()
+                except Exception:
+                    pass
+
+            def _on_nav_completed(s, e):
+                try:
+                    cur = str(s.Source or "")
+                    _tab["url"] = cur
+                    if self._active_tab == _tab_key and self._on_url_change:
+                        threading.Thread(target=self._on_url_change, args=(cur,), daemon=True).start()
+                    if "yamibo.com" in cur:
+                        self._extract_cookies_async(_bwv)
+                except Exception:
+                    pass
+
+            core.NewWindowRequested += _on_new_window
+            core.SourceChanged += _on_source_changed
+            core.NavigationCompleted += _on_nav_completed
+
+            nav_to = _tab["pending_url"] or TAB_DEFAULTS[_tab_key]
+            _tab["pending_url"] = None
+            core.Navigate(nav_to)
+
+        bwv.CoreWebView2InitializationCompleted += _on_ready
+        env = ui_wv.CoreWebView2.Environment if ui_wv.CoreWebView2 is not None else None
+        bwv.EnsureCoreWebView2Async(env)
+        return tab
+
+    def _expand_window_if_needed(self, form):
+        import System.Drawing as Drawing
+        import System.Windows.Forms as WinForms
+
+        if self._is_open:
+            return
+        if form.WindowState == WinForms.FormWindowState.Normal:
+            scale = self._get_dpi_scale(form)
+            self._saved_form_size = (form.Width, form.Height)
+            min_browse_w = int(round(920 * scale))
+            min_browse_h = int(round(720 * scale))
+            new_w = max(form.Width, min_browse_w)
+            new_h = max(form.Height, min_browse_h)
+            if new_w != form.Width or new_h != form.Height:
+                form.Size = Drawing.Size(new_w, new_h)
+                self._expanded_for_browser = True
+            else:
+                self._expanded_for_browser = False
+        else:
+            self._expanded_for_browser = False
+
+    def switch_tab(self, tab_key, url=None):
+        if tab_key not in self._tabs:
+            tab_key = self._active_tab
         explicit_url = (url or "").strip()
-        target = explicit_url or self._current_url or DEFAULT_BROWSE_URL
 
-        def _ui_open():
-            import System.Drawing as Drawing
+        def _ui_switch():
             import System.Windows.Forms as WinForms
-            from Microsoft.Web.WebView2.WinForms import WebView2
 
             form, ui_wv = self._get_form_and_ui_wv()
             if form is None or ui_wv is None:
                 return
 
-            if not self._is_open:
-                # 若当前窗口较矮，自动适度增高以提供舒适浏览视野（非最大化时）
-                if form.WindowState == WinForms.FormWindowState.Normal:
-                    scale = self._get_dpi_scale(form)
-                    self._saved_form_size = (form.Width, form.Height)
-                    min_browse_w = int(round(920 * scale))
-                    min_browse_h = int(round(720 * scale))
-                    new_w = max(form.Width, min_browse_w)
-                    new_h = max(form.Height, min_browse_h)
-                    if new_w != form.Width or new_h != form.Height:
-                        form.Size = Drawing.Size(new_w, new_h)
-                        self._expanded_for_browser = True
-                    else:
-                        self._expanded_for_browser = False
-                else:
-                    self._expanded_for_browser = False
+            self._expand_window_if_needed(form)
+            splitter = self._ensure_splitter(form)
 
-            if self._bwv is None:
-                bwv = WebView2()
-                bwv.Dock = WinForms.DockStyle.Fill
-                bwv.DefaultBackgroundColor = Drawing.Color.FromArgb(255, 20, 24, 36)
+            self._active_tab = tab_key
+            tab = self._tabs[tab_key]
+            initial_url = explicit_url or tab["url"] or tab["pending_url"] or TAB_DEFAULTS[tab_key]
+            was_new = tab["wv"] is None
+            self._ensure_tab_webview(form, ui_wv, tab_key, initial_url)
 
-                splitter = WinForms.Splitter()
-                splitter.Dock = WinForms.DockStyle.Bottom
-                splitter.Height = 5
-                splitter.BackColor = Drawing.Color.FromArgb(255, 42, 52, 78)
+            # 仅显示当前标签页，隐藏另一标签页（保留完整 DOM 与滚动位置）
+            for key, t in self._tabs.items():
+                if t["wv"] is not None:
+                    t["wv"].Visible = (key == tab_key)
 
-                form.Controls.Add(splitter)
-                form.Controls.Add(bwv)
-                self._bwv = bwv
-                self._splitter = splitter
-
-                def _on_ready(sender, args):
-                    self._initializing = False
-                    if not args.IsSuccess:
-                        logger.error(f"内置浏览面板初始化失败：{args.InitializationException}")
-                        return
-                    self._ready = True
-                    core = bwv.CoreWebView2
-
-                    def _on_new_window(s, e):
-                        try:
-                            e.Handled = True
-                            if e.Uri:
-                                s.Navigate(e.Uri)
-                        except Exception:
-                            pass
-
-                    def _on_source_changed(s, e):
-                        try:
-                            new_url = str(s.Source or "")
-                            self._current_url = new_url
-                            if self._on_url_change:
-                                threading.Thread(target=self._on_url_change, args=(new_url,), daemon=True).start()
-                        except Exception:
-                            pass
-
-                    def _on_nav_completed(s, e):
-                        try:
-                            cur = str(s.Source or "")
-                            self._current_url = cur
-                            if self._on_url_change:
-                                threading.Thread(target=self._on_url_change, args=(cur,), daemon=True).start()
-                            if "yamibo.com" in cur:
-                                self._extract_cookies_async()
-                        except Exception:
-                            pass
-
-                    core.NewWindowRequested += _on_new_window
-                    core.SourceChanged += _on_source_changed
-                    core.NavigationCompleted += _on_nav_completed
-
-                    nav_to = self._pending_url or target
-                    self._pending_url = None
-                    core.Navigate(nav_to)
-
-                bwv.CoreWebView2InitializationCompleted += _on_ready
-                self._pending_url = target
-                self._initializing = True
-                env = ui_wv.CoreWebView2.Environment if ui_wv.CoreWebView2 is not None else None
-                bwv.EnsureCoreWebView2Async(env)
-
-            # 布局切换：底部固定下载器控制栏，上方全区为内置浏览器
             ui_wv.Dock = WinForms.DockStyle.Bottom
             ui_wv.Height = self._compute_dock_pixels(form)
-            self._splitter.Visible = True
-            self._bwv.Visible = True
+            splitter.Visible = True
             ui_wv.SendToBack()
-            self._splitter.BringToFront()
-            self._bwv.BringToFront()
+            splitter.BringToFront()
+            tab["wv"].BringToFront()
 
             self._is_open = True
-            if self._ready and self._bwv.CoreWebView2 is not None:
-                if explicit_url and explicit_url != self._current_url:
-                    self._bwv.CoreWebView2.Navigate(explicit_url)
-                elif not self._current_url and target:
-                    self._bwv.CoreWebView2.Navigate(target)
-            else:
-                self._pending_url = target
 
+            if not was_new and explicit_url:
+                if tab["ready"] and tab["wv"].CoreWebView2 is not None:
+                    if explicit_url != tab["url"]:
+                        tab["wv"].CoreWebView2.Navigate(explicit_url)
+                else:
+                    tab["pending_url"] = explicit_url
+
+            active_url = explicit_url or tab["url"] or tab["pending_url"] or TAB_DEFAULTS[tab_key]
             if self._on_state_change:
-                state_url = explicit_url or self._current_url or target
-                threading.Thread(target=self._on_state_change, args=(True, state_url), daemon=True).start()
+                threading.Thread(target=self._on_state_change, args=(True, active_url), daemon=True).start()
+            if self._on_url_change and active_url:
+                threading.Thread(target=self._on_url_change, args=(active_url,), daemon=True).start()
 
-        self._run_on_ui(_ui_open)
+        self._run_on_ui(_ui_switch)
+
+    def open(self, url=None):
+        explicit_url = (url or "").strip()
+        if explicit_url:
+            target_tab = classify_site_tab(explicit_url) or self._active_tab
+            self.switch_tab(target_tab, url=explicit_url)
+        else:
+            self.switch_tab(self._active_tab, url=None)
 
     def close(self):
         def _ui_close():
@@ -199,8 +274,9 @@ class EmbeddedBrowserPanel:
             if form is None or ui_wv is None:
                 return
 
-            if self._bwv is not None:
-                self._bwv.Visible = False
+            for tab in self._tabs.values():
+                if tab["wv"] is not None:
+                    tab["wv"].Visible = False
             if self._splitter is not None:
                 self._splitter.Visible = False
             ui_wv.Dock = WinForms.DockStyle.Fill
@@ -213,13 +289,13 @@ class EmbeddedBrowserPanel:
                 self._expanded_for_browser = False
 
             if self._on_state_change:
-                threading.Thread(target=self._on_state_change, args=(False, self._current_url), daemon=True).start()
+                threading.Thread(target=self._on_state_change, args=(False, self.current_url), daemon=True).start()
 
         self._run_on_ui(_ui_close)
 
     def set_dock_height(self, physical_height):
         try:
-            self._dock_phys_h = max(180, min(720, int(physical_height)))
+            self._dock_phys_h = max(160, min(720, int(physical_height)))
         except (TypeError, ValueError):
             return
         if not self._is_open:
@@ -236,40 +312,41 @@ class EmbeddedBrowserPanel:
     def navigate(self, url):
         if not url:
             return
-        if not self._is_open:
-            self.open(url)
-            return
+        self.open(url)
 
-        def _ui_nav():
-            if self._ready and self._bwv is not None and self._bwv.CoreWebView2 is not None:
-                self._bwv.CoreWebView2.Navigate(url)
-            else:
-                self._pending_url = url
-
-        self._run_on_ui(_ui_nav)
+    def _active_core(self):
+        tab = self._tabs.get(self._active_tab)
+        if tab and tab["ready"] and tab["wv"] is not None and tab["wv"].CoreWebView2 is not None:
+            return tab["wv"].CoreWebView2
+        return None
 
     def go_back(self):
         def _ui_back():
-            if self._ready and self._bwv is not None and self._bwv.CoreWebView2 is not None and self._bwv.CoreWebView2.CanGoBack:
-                self._bwv.CoreWebView2.GoBack()
+            core = self._active_core()
+            if core is not None and core.CanGoBack:
+                core.GoBack()
         self._run_on_ui(_ui_back)
 
     def go_forward(self):
         def _ui_fwd():
-            if self._ready and self._bwv is not None and self._bwv.CoreWebView2 is not None and self._bwv.CoreWebView2.CanGoForward:
-                self._bwv.CoreWebView2.GoForward()
+            core = self._active_core()
+            if core is not None and core.CanGoForward:
+                core.GoForward()
         self._run_on_ui(_ui_fwd)
 
     def reload(self):
         def _ui_reload():
-            if self._ready and self._bwv is not None and self._bwv.CoreWebView2 is not None:
-                self._bwv.CoreWebView2.Reload()
+            core = self._active_core()
+            if core is not None:
+                core.Reload()
         self._run_on_ui(_ui_reload)
 
     def clear_cookies(self):
         def _ui_clear():
             _, ui_wv = self._get_form_and_ui_wv()
-            for wv in (self._bwv, ui_wv):
+            targets = [t["wv"] for t in self._tabs.values() if t["wv"] is not None]
+            targets.append(ui_wv)
+            for wv in targets:
                 try:
                     if wv is not None and wv.CoreWebView2 is not None:
                         wv.CoreWebView2.CookieManager.DeleteAllCookies()
@@ -277,8 +354,8 @@ class EmbeddedBrowserPanel:
                     pass
         self._run_on_ui(_ui_clear)
 
-    def _extract_cookies_async(self):
-        if not self._ready or self._bwv is None or self._bwv.CoreWebView2 is None:
+    def _extract_cookies_async(self, bwv):
+        if bwv is None or bwv.CoreWebView2 is None:
             return
         try:
             from System import Action
@@ -299,7 +376,7 @@ class EmbeddedBrowserPanel:
                 except Exception as e:
                     logger.debug(f"提取内置浏览器 Cookie 跳过：{e}")
 
-            self._bwv.CoreWebView2.CookieManager.GetCookiesAsync("https://bbs.yamibo.com").ContinueWith(
+            bwv.CoreWebView2.CookieManager.GetCookiesAsync("https://bbs.yamibo.com").ContinueWith(
                 Action[Task[List[CoreWebView2Cookie]]](_on_got_cookies),
                 scheduler,
             )

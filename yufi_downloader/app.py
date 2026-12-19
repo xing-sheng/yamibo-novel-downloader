@@ -6,7 +6,6 @@ import os
 import sys
 import threading
 import traceback
-from urllib.parse import urlparse
 
 import webview
 
@@ -181,22 +180,6 @@ class AppApi:
         self._logged_user = get_saved_cookie_username()
         self._browser_restored = False
         self._config_lock = threading.Lock()
-        self._session_site_urls = {
-            "new_site": NEW_SITE_HOME_URL,
-            "forum": FORUM_HOME_URL,
-        }
-
-    @staticmethod
-    def _classify_site_bucket(url):
-        try:
-            host = (urlparse(url).netloc or "").lower()
-        except Exception:
-            return None
-        if "bbs.yamibo.com" in host:
-            return "forum"
-        if "yamibo.com" in host:
-            return "new_site"
-        return None
 
     @staticmethod
     def _is_rememberable_url(url):
@@ -244,9 +227,6 @@ class AppApi:
     def _on_browser_url_change(self, new_url):
         if self._is_rememberable_url(new_url):
             self._remember_browser_url(new_url)
-            bucket = self._classify_site_bucket(new_url)
-            if bucket:
-                self._session_site_urls[bucket] = new_url
         site_kind, _ = parse_yamibo_target(new_url)
         notify_browser_url(new_url, kind=site_kind or "", downloadable=bool(site_kind))
 
@@ -370,13 +350,12 @@ class AppApi:
     def browser_navigate(self, target):
         if not self._browser_panel:
             return {"ok": False}
-        if target in self._session_site_urls:
-            url = self._session_site_urls[target]
+        if target in ("new_site", "forum"):
+            self._browser_panel.switch_tab(target)
         elif target == "login":
-            url = FORUM_LOGIN_URL
+            self._browser_panel.open(FORUM_LOGIN_URL)
         else:
-            url = target
-        self._browser_panel.open(url)
+            self._browser_panel.open(target)
         return {"ok": True}
 
     def browser_back(self):
