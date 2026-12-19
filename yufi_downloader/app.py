@@ -458,14 +458,15 @@ class AppApi:
     def open_builtin_login(self, force_switch=False):
         if not self._browser_panel:
             return {"ok": False}
+        self._pending_task = None
         if force_switch or self._logged_in:
             clear_saved_cookies()
             self._logged_in = False
             self._logged_user = ""
-            self._browser_panel.clear_cookies()
             notify_login_state(False, "")
-        self._pending_task = None
-        self._browser_panel.open(FORUM_LOGIN_URL)
+            self._browser_panel.clear_forum_cookies_and_open(FORUM_LOGIN_URL)
+        else:
+            self._browser_panel.open(FORUM_LOGIN_URL, force_reload=True)
         update_status("请在上方内置页面完成登录（登录成功后自动同步）", "orange")
         return {"ok": True}
 

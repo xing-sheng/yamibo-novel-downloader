@@ -50,6 +50,7 @@ class EmbeddedBrowserPanel:
         self._active_tab = "forum"
         self._is_open = False
         self._suspended = False
+        self._pending_nav_timer = None
         self._dock_phys_h = 285
         self._saved_form_size = None
         self._expanded_for_browser = False
@@ -216,6 +217,16 @@ class EmbeddedBrowserPanel:
             core.NewWindowRequested += _on_new_window
             core.SourceChanged += _on_source_changed
             core.NavigationCompleted += _on_nav_completed
+            try:
+                def _on_frame_nav_completed(s, e):
+                    try:
+                        if "action=login" in (_tab.get("url") or "").lower():
+                            self._extract_cookies_async(_bwv)
+                    except Exception:
+                        pass
+                core.FrameNavigationCompleted += _on_frame_nav_completed
+            except Exception:
+                pass
 
             nav_to = _tab["pending_url"] or TAB_DEFAULTS[_tab_key]
             _tab["pending_url"] = None
@@ -247,7 +258,7 @@ class EmbeddedBrowserPanel:
         else:
             self._expanded_for_browser = False
 
-    def switch_tab(self, tab_key, url=None, dock_phys_h=None):
+    def switch_tab(self, tab_key, url=None, dock_phys_h=None, force_reload=False):
         if tab_key not in self._tabs:
             tab_key = self._active_tab
         explicit_url = (url or "").strip()
@@ -296,7 +307,7 @@ class EmbeddedBrowserPanel:
 
             if not was_new and explicit_url:
                 if tab["ready"] and tab["wv"].CoreWebView2 is not None:
-                    if explicit_url != tab["url"]:
+                    if force_reload or explicit_url != tab["url"]:
                         tab["wv"].CoreWebView2.Navigate(explicit_url)
                 else:
                     tab["pending_url"] = explicit_url
@@ -309,13 +320,100 @@ class EmbeddedBrowserPanel:
 
         self._run_on_ui(_ui_switch)
 
-    def open(self, url=None, dock_phys_h=None):
+    def open(self, url=None, dock_phys_h=None, force_reload=False):
         explicit_url = (url or "").strip()
         if explicit_url:
             target_tab = classify_site_tab(explicit_url) or self._active_tab
-            self.switch_tab(target_tab, url=explicit_url, dock_phys_h=dock_phys_h)
+            self.switch_tab(target_tab, url=explicit_url, dock_phys_h=dock_phys_h, force_reload=force_reload)
         else:
-            self.switch_tab(self._active_tab, url=None, dock_phys_h=dock_phys_h)
+            self.switch_tab(self._active_tab, url=None, dock_phys_h=dock_phys_h, force_reload=force_reload)
+
+    def clear_forum_cookies_and_open(self, url):
+        """先彻底清除论坛 Cookie，等待清理落盘后再导航打开登录页。
+
+        避免 DeleteAllCookies() 异步竞争把新登录页下发的 saltkey 清掉，导致 Discuz formhash 校验失败（点登录无反应）。
+        """
+        def _ui_clear_and_open():
+            import System.Windows.Forms as WinForms
+            from System import Action
+            from System.Collections.Generic import List
+            from System.Threading.Tasks import Task, TaskScheduler
+            from Microsoft.Web.WebView2.Core import CoreWebView2Cookie
+
+            form, ui_wv = self._get_form_and_ui_wv()
+            if form is None or ui_wv is None:
+                return
+
+            # 挑选任意已就绪的 CoreWebView2（全部共享同一个 CookieManager）
+            cm = None
+            for t in self._tabs.values():
+                if t["wv"] is not None and t["wv"].CoreWebView2 is not None:
+                    cm = t["wv"].CoreWebView2.CookieManager
+                    break
+            if cm is None and ui_wv.CoreWebView2 is not None:
+                cm = ui_wv.CoreWebView2.CookieManager
+
+            def _finish_open():
+                self.open(url, force_reload=True)
+
+            if cm is None:
+                _finish_open()
+                return
+
+            def _schedule_open_after_flush():
+                if self._pending_nav_timer is not None:
+                    try:
+                        self._pending_nav_timer.Stop()
+                        self._pending_nav_timer.Dispose()
+                    except Exception:
+                        pass
+                    self._pending_nav_timer = None
+
+                timer = WinForms.Timer()
+                timer.Interval = 220
+
+                def _on_tick(s, e):
+                    try:
+                        timer.Stop()
+                        timer.Dispose()
+                    except Exception:
+                        pass
+                    if self._pending_nav_timer is timer:
+                        self._pending_nav_timer = None
+                    _finish_open()
+
+                timer.Tick += _on_tick
+                self._pending_nav_timer = timer
+                timer.Start()
+
+            try:
+                scheduler = TaskScheduler.FromCurrentSynchronizationContext()
+
+                def _on_got(task):
+                    try:
+                        for c in task.Result:
+                            cm.DeleteCookie(c)
+                    except Exception as e:
+                        logger.debug(f"按域清理论坛 Cookie 失败，回退 DeleteAllCookies：{e}")
+                        try:
+                            cm.DeleteAllCookies()
+                        except Exception:
+                            pass
+                    _schedule_open_after_flush()
+
+                cm.GetCookiesAsync("https://bbs.yamibo.com").ContinueWith(
+                    Action[Task[List[CoreWebView2Cookie]]](_on_got),
+                    scheduler,
+                )
+            except Exception as e:
+                logger.debug(f"清理论坛 Cookie 异常：{e}")
+                try:
+                    cm.DeleteAllCookies()
+                except Exception:
+                    pass
+                _schedule_open_after_flush()
+
+        self._run_on_ui(_ui_clear_and_open)
 
     def close(self):
         def _ui_close():
