@@ -787,6 +787,28 @@
       width: min(720px, 94vw);
     }
 
+    .help-footer {
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .help-credit {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      font-size: 11.5px;
+      line-height: 1.45;
+      color: rgba(215, 228, 252, 0.72);
+      user-select: text;
+    }
+
+    .help-credit-author {
+      font-weight: 500;
+      color: rgba(235, 242, 255, 0.86);
+      letter-spacing: 0.2px;
+    }
+
     .help-version-badge {
       font-size: 11.5px;
       font-weight: 500;
@@ -1732,8 +1754,12 @@
           </div>
         </div>
       </div>
-      <div class="modal-footer">
-        <button class="btn btn-primary" id="btn-close-help" style="height: 30px;">关闭</button>
+      <div class="modal-footer help-footer">
+        <div class="help-credit">
+          <div class="help-credit-author">Designed and developed by yufi</div>
+          <div>感谢百合会及各位百合作品作者、译者、同好 :)</div>
+        </div>
+        <button class="btn btn-primary" id="btn-close-help" style="height: 30px; flex-shrink: 0;">关闭</button>
       </div>
     </div>
   </div>
