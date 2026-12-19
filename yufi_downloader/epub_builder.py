@@ -4,7 +4,9 @@ import os
 import re
 import zipfile
 
+from .text_cleaner import dedupe_chapter_title_and_body
 from .utils import clean_filename
+
 
 def split_text_for_epub(content):
     content = (content or "").strip()
@@ -14,22 +16,69 @@ def split_text_for_epub(content):
     parts = [part.strip() for part in re.split(r"\n+\s*={5,}\s*\n+", content) if part.strip()]
     return parts or [content]
 
-def build_epub(book_title, author, content, output_path, chapter_titles=None, cover_image_path=None, chapter_images=None):
-    chapters = split_text_for_epub(content)
-    if not chapters:
+
+def _normalize_epub_chapters(chapters, content, chapter_titles, chapter_images):
+    """统一将结构化章节列表（或兼容旧版的纯文本 content）规范为 EPUB 章节项列表。"""
+    normalized = []
+    if chapters is not None:
+        for idx, ch in enumerate(chapters, 1):
+            raw_title = (ch.get("title") or "").strip()
+            raw_body = (ch.get("body") or "").strip()
+            imgs = list(ch.get("images") or [])
+            if not raw_title and not raw_body and not imgs:
+                continue
+            if raw_title and raw_body:
+                title, body = dedupe_chapter_title_and_body(raw_title, raw_body)
+            else:
+                title, body = raw_title, raw_body
+            normalized.append({
+                "title": title or f"第 {idx} 节",
+                "body": body,
+                "images": imgs,
+            })
+        return normalized
+
+    # 兼容旧调用：从拼接字符串拆章
+    raw_parts = split_text_for_epub(content)
+    titles = chapter_titles or []
+    images = chapter_images or []
+    for idx, part in enumerate(raw_parts, 1):
+        raw_title = titles[idx - 1] if idx - 1 < len(titles) and titles[idx - 1] else ""
+        if raw_title:
+            title, body = dedupe_chapter_title_and_body(raw_title, part)
+        else:
+            title, body = f"第 {idx} 节", part
+        normalized.append({
+            "title": title or f"第 {idx} 节",
+            "body": body,
+            "images": list(images[idx - 1]) if idx - 1 < len(images) else [],
+        })
+    return normalized
+
+
+def build_epub(
+    book_title,
+    author,
+    content=None,
+    output_path="",
+    chapter_titles=None,
+    cover_image_path=None,
+    chapter_images=None,
+    chapters=None,
+):
+    structured_chapters = _normalize_epub_chapters(chapters, content, chapter_titles, chapter_images)
+    if not structured_chapters:
         raise ValueError("EPUB内容为空")
 
     def esc(text):
         return html.escape(text or "")
 
-    book_title = book_title or "未命名小说"
-    author = author or "未知作者"
+    book_title = (book_title or "").strip() or "未命名小说"
+    author = (author or "").strip() or "未知作者"
     chapter_items = []
     nav_items = []
     manifest_items = []
     spine_items = []
-    chapter_titles = chapter_titles or []
-    chapter_images = chapter_images or []
     cover_items = []
     cover_spine = []
     cover_files = []
@@ -56,20 +105,20 @@ def build_epub(book_title, author, content, output_path, chapter_titles=None, co
         cover_files.append(("OEBPS/cover.xhtml", cover_xhtml, False))
         cover_files.append((f"OEBPS/Images/{cover_image_name}", cover_image_path, True))
 
-    for idx, chapter_text in enumerate(chapters, 1):
+    for idx, ch in enumerate(structured_chapters, 1):
         chapter_id = f"chap{idx}"
-        lines = chapter_text.splitlines()
-        chapter_title = chapter_titles[idx - 1] if idx - 1 < len(chapter_titles) and chapter_titles[idx - 1] else str(idx)
-        if chapter_titles and lines and lines[0].strip() == chapter_title:
-            lines = lines[1:]
-            if lines and not lines[0].strip():
-                lines = lines[1:]
+        chapter_title = ch["title"]
+        lines = ch["body"].splitlines() if ch["body"] else []
+
         body_lines = []
         for line in lines:
-            body_lines.append(f"<p>{esc(line)}</p>" if line.strip() else "<p>&#160;</p>")
+            if line.strip():
+                body_lines.append(f"<p>{esc(line)}</p>")
+            else:
+                body_lines.append('<p class="blank">&#160;</p>')
 
         image_lines = []
-        for image_idx, image_path in enumerate(chapter_images[idx - 1] if idx - 1 < len(chapter_images) else [], 1):
+        for image_idx, image_path in enumerate(ch["images"], 1):
             if not image_path or not os.path.exists(image_path):
                 continue
             image_ext = os.path.splitext(image_path)[1].lower() or ".png"
@@ -123,8 +172,8 @@ def build_epub(book_title, author, content, output_path, chapter_titles=None, co
         '<div class="toc">',
         '<ol>',
         *[
-            f'<li><a href="Text/chap{idx}.xhtml">{esc(chapter_titles[idx - 1] if idx - 1 < len(chapter_titles) and chapter_titles[idx - 1] else str(idx))}</a></li>'
-            for idx in range(1, len(chapters) + 1)
+            f'<li><a href="Text/chap{idx}.xhtml">{esc(ch["title"])}</a></li>'
+            for idx, ch in enumerate(structured_chapters, 1)
         ],
         '</ol>',
         '</div>',
@@ -139,11 +188,10 @@ def build_epub(book_title, author, content, output_path, chapter_titles=None, co
         '<content src="toc.xhtml"/>',
         '</navPoint>',
     ]
-    for idx in range(1, len(chapters) + 1):
-        chapter_title = chapter_titles[idx - 1] if idx - 1 < len(chapter_titles) and chapter_titles[idx - 1] else str(idx)
+    for idx, ch in enumerate(structured_chapters, 1):
         ncx_items.extend([
             f'<navPoint id="navpoint-{idx}" playOrder="{idx + 1}">',
-            f'<navLabel><text>{esc(chapter_title)}</text></navLabel>',
+            f'<navLabel><text>{esc(ch["title"])}</text></navLabel>',
             f'<content src="Text/chap{idx}.xhtml"/>',
             '</navPoint>',
         ])
@@ -205,7 +253,16 @@ def build_epub(book_title, author, content, output_path, chapter_titles=None, co
         epub.writestr("OEBPS/toc.xhtml", toc_xhtml)
         epub.writestr("OEBPS/toc.ncx", toc_ncx)
         epub.writestr("OEBPS/nav.xhtml", nav_xhtml)
-        epub.writestr("OEBPS/styles.css", "body{line-height:1.7;font-family:serif;}p{margin:0 0 0.8em 0;}img{max-width:100%;height:auto;}.chapter-image{text-align:center;margin:1em 0;}.toc-page{max-width:600px;margin:0 auto;padding:0.3em 1em 1em 1em;}.toc-title{text-align:center;font-size:1.4em;margin:1em 0;border-bottom:2px solid #333;padding-bottom:0.5em;}.toc ol{list-style:none;padding:0;margin:0;}.toc li{margin:0.3em 0;}.toc a{display:block;text-decoration:none;color:#333;padding:0.2em 0;}")
+        epub.writestr(
+            "OEBPS/styles.css",
+            "body{line-height:1.75;font-family:serif;}h1{font-size:1.25em;margin:0.6em 0 1em 0;}"
+            "p{margin:0 0 0.75em 0;}p.blank{margin:0.4em 0;height:0.6em;}"
+            "img{max-width:100%;height:auto;}.chapter-image{text-align:center;margin:1em 0;}"
+            ".toc-page{max-width:600px;margin:0 auto;padding:0.3em 1em 1em 1em;}"
+            ".toc-title{text-align:center;font-size:1.4em;margin:1em 0;border-bottom:2px solid #333;padding-bottom:0.5em;}"
+            ".toc ol{list-style:none;padding:0;margin:0;}.toc li{margin:0.3em 0;}"
+            ".toc a{display:block;text-decoration:none;color:#333;padding:0.2em 0;}",
+        )
         for item_path, item_source, is_file in cover_files:
             if is_file:
                 epub.write(item_source, item_path)

@@ -48,7 +48,12 @@ from .login import (
     remove_saved_account,
     save_cookie_dict,
 )
-from .new_site import download_new_site_cover, fetch_chapters_concurrently, get_chapter_links
+from .new_site import (
+    download_cover_from_url,
+    fetch_chapters_concurrently,
+    get_novel_index_info,
+)
+from .text_cleaner import format_novel_txt
 from .ui_bridge import (
     WebViewLogHandler,
     bind_web_window,
@@ -977,7 +982,8 @@ class AppApi:
         try:
             site_kind, target_url = parse_yamibo_target(url)
             if site_kind == "new_site":
-                chapters = get_chapter_links(target_url)
+                index_info = get_novel_index_info(target_url)
+                chapters = index_info["chapters"]
                 if not chapters:
                     update_status("未找到章节", "red")
                     show_error("未找到章节", "未能从该目录页解析到章节列表，请确认输入的是百合会新站小说目录页链接（含 novel/编号）。")
@@ -989,12 +995,12 @@ class AppApi:
                     ).encode("utf-8")
                 ).hexdigest()
                 if expected_signature and new_site_sig == expected_signature:
-                    name_hint = f"《{book_label}》" if book_label else "该小说"
+                    name_hint = f"《{book_label or index_info.get('book_title', '')}》" if (book_label or index_info.get("book_title")) else "该小说"
                     logger.info(f"检查更新：{name_hint}章节无变化（共 {len(chapters)} 章），跳过下载")
                     update_status(f"{name_hint}已是最新（共 {len(chapters)} 章），无需更新")
                     return
                 os.makedirs(save_dir, exist_ok=True)
-                chapter_results = fetch_chapters_concurrently(
+                chapter_results, failed_chapters = fetch_chapters_concurrently(
                     chapters, max_workers=NEW_SITE_MAX_WORKERS, cancel_event=self._cancel_event
                 )
                 if not chapter_results:
@@ -1002,28 +1008,30 @@ class AppApi:
                     show_error("下载失败", "所有章节均下载失败，请检查网络连接或稍后重试（详情见 crawl_log.log）。")
                     return
 
-                novel_text = "\n\n\n\n========================\n\n\n\n".join(
-                    item["text"].strip() for item in chapter_results if item.get("text")
+                book_title = (
+                    index_info.get("book_title")
+                    or next((item["book_title"] for item in chapter_results if item.get("book_title")), "")
+                    or "未命名小说"
                 )
-                downloaded_chapter_titles = [item["title"] for item in chapter_results]
-                book_title = next((item["book_title"] for item in chapter_results if item.get("book_title")), "未命名小说")
+                author = index_info.get("author") or ""
                 saved_files = []
 
                 if export_txt:
                     txt_path = os.path.join(save_dir, f"{clean_filename(book_title)}.txt")
                     with open(txt_path, "w", encoding="utf-8") as f:
-                        f.write(novel_text.strip())
+                        f.write(format_novel_txt(book_title, author, chapter_results))
                     saved_files.append(txt_path)
 
                 if export_epub:
                     epub_path = os.path.join(save_dir, f"{clean_filename(book_title)}.epub")
-                    cover_image_path = download_new_site_cover(target_url, save_dir, book_title)
+                    cover_image_path = download_cover_from_url(
+                        index_info.get("cover_url", ""), target_url, save_dir, book_title
+                    )
                     build_epub(
                         book_title,
-                        "",
-                        novel_text,
-                        epub_path,
-                        chapter_titles=downloaded_chapter_titles,
+                        author,
+                        output_path=epub_path,
+                        chapters=chapter_results,
                         cover_image_path=cover_image_path,
                     )
                     cleanup_epub_temp_dirs(save_dir)
@@ -1034,14 +1042,25 @@ class AppApi:
                     source_url=target_url,
                     site_kind="new_site",
                     title=book_title,
-                    author="",
+                    author=author,
                     saved_paths=saved_files,
-                    chapter_count=len(downloaded_chapter_titles),
+                    chapter_count=len(chapter_results),
                     replace_old_paths=replace_old_paths,
-                    remote_signature=new_site_sig,
+                    remote_signature=new_site_sig if not failed_chapters else "",
                 )
                 notify_library_updated()
-                update_status("下载完成！")
+                if failed_chapters:
+                    failed_names = "、".join(f"第{fc['index']}章({fc['title']})" for fc in failed_chapters[:5])
+                    if len(failed_chapters) > 5:
+                        failed_names += f" 等共 {len(failed_chapters)} 章"
+                    logger.warning(f"新站部分章节抓取失败：{failed_names}")
+                    update_status(f"下载完成（{len(failed_chapters)} 章失败，详见日志）", "orange")
+                    show_info(
+                        "部分章节抓取失败",
+                        f"已保存成功抓取的 {len(chapter_results)}/{len(chapters)} 章。\n\n以下章节重试 3 次后仍失败：\n{failed_names}\n\n可稍后在书库点击「更新」重新补全。",
+                    )
+                else:
+                    update_status("下载完成！")
 
             elif site_kind == "forum":
                 try:

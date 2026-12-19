@@ -22,6 +22,14 @@ from .login import (
     create_forum_session,
     page_requires_login,
 )
+from .text_cleaner import (
+    CHAPTER_TITLE_HINT_RE,
+    dedupe_chapter_title_and_body,
+    extract_clean_html_text,
+    format_novel_txt,
+    infer_post_title_and_body,
+    strip_forum_post_noise,
+)
 from .ui_bridge import notify_login_state, show_error, update_status
 from .utils import DownloadCancelledError, check_cancelled, clean_filename, cleanup_epub_temp_dirs
 
@@ -122,69 +130,41 @@ def _download_forum_image(session, img_url, referer, dest_dir, filename_stem, lo
         return None
 
 
-def extract_novel_content(soup, author_name, skip_flag):
-    """提取作者全部楼层正文，过滤 quote 块与点评区。"""
-    content = ""
+def extract_novel_posts(soup, author_name, skip_flag):
+    """提取作者全部楼层正文为结构化章节列表，安全过滤引用块与点评区，保留内联文本连贯性。"""
+    posts = []
     for post in soup.find_all("tr"):
         auth_el = post.find("a", class_="xw1")
         if not auth_el or auth_el.text.strip() != author_name:
             continue
 
-        tindex_content = ""
-        if not skip_flag:
-            pcb_div = post.find("div", class_="pcb")
-            if pcb_div:
-                tindex_div = pcb_div.find("div", class_="tindex")
-                if tindex_div:
-                    tindex_content = "【目录】\n"
-                    for li in tindex_div.find_all("li"):
-                        margin_left = li.get("style", "")
-                        if "margin-left:2em" in margin_left:
-                            tindex_content += f"  {li.text.strip()}\n"
-                        else:
-                            tindex_content += f"{li.text.strip()}\n"
-                    tindex_content += "\n\n"
-
         content_td = post.find("td", class_="t_f")
         if not content_td:
             continue
 
-        h2_title = post.find("h2")
-        post_title = ""
-        if h2_title and h2_title.text.strip():
-            post_title = h2_title.text.strip() + "\n\n"
+        h2_el = post.find("h2")
+        h2_text = h2_el.get_text(" ", strip=True) if h2_el else ""
 
-        quote = content_td.find("div", class_="quote")
-        if quote:
-            quote.parent.decompose()
+        strip_forum_post_noise(content_td, strip_toc_links=bool(skip_flag))
+        post_content = extract_clean_html_text(content_td, stop_on_cm=True)
+        if not post_content:
+            continue
 
-        for elem in ["img", "ignore_js_op", ("i", {"class": "pstatus"})]:
-            tag_name, attrs = elem if isinstance(elem, tuple) else (elem, {})
-            for tag in content_td.find_all(tag_name, attrs=attrs):
-                tag.decompose()
+        ch_title, ch_body = infer_post_title_and_body(h2_text, post_content)
+        if ch_title or ch_body:
+            posts.append({
+                "title": ch_title,
+                "body": ch_body,
+                "images": [],
+            })
 
-        if skip_flag:
-            for a_tag in content_td.find_all("a", href=re.compile(r"forum\.php\?mod=redirect")):
-                a_tag.decompose()
+    return posts
 
-        in_reply = False
-        post_content = ""
-        for el in content_td.children:
-            if in_reply:
-                break
-            if el.name == "div" and el.get("class") and "cm" in el.get("class"):
-                in_reply = True
-                break
-            if el.name or isinstance(el, str):
-                text = el.get_text(separator="\n").strip() if el.name else el.strip()
-                if clean_text := re.sub(r"\n+", "\n", text):
-                    post_content += clean_text + "\n"
 
-        full_post_content = tindex_content + post_content
-        if full_post_content.strip():
-            content += post_title + full_post_content + "\n\n\n\n\n============================\n\n\n\n\n"
-
-    return content.rstrip() + "\n\n\n\n\n\n\n"
+def extract_novel_content(soup, author_name, skip_flag):
+    """兼容旧调用：返回按章节分隔符拼接的文本。"""
+    posts = extract_novel_posts(soup, author_name, skip_flag)
+    return format_novel_txt("", "", posts)
 
 
 def normalize_chapter_title(text):
@@ -192,13 +172,6 @@ def normalize_chapter_title(text):
 
 
 SHORTCUT_TITLE_RE = re.compile(r"(最新|跳转|直达|电梯|传送门|点这里|点此)", re.IGNORECASE)
-CHAPTER_TITLE_HINT_RE = re.compile(
-    r"(第\s*[0-9零一二三四五六七八九十百千万两]+\s*[章话节回卷篇幕部]"
-    r"|chapter\s*\d+|episode\s*\d+|\bep\.?\s*\d+"
-    r"|^\s*[【\[\(（]?\d{1,3}[】\]\)）\.、:：\s]"
-    r"|序章|序幕|楔子|引子|终章|尾声|番外|后记)",
-    re.IGNORECASE,
-)
 
 
 def _dedupe_toc_items(raw_items):
@@ -445,7 +418,7 @@ def post_author_matches_pid(soup, pid, author_name):
 
 
 def extract_post_content_by_pid(soup, pid, author_name=None, strip_toc_links=False):
-    """按 pid 精确提取单个楼层正文。"""
+    """按 pid 精确提取单个楼层正文（安全清理引用/点评并保留内联排版连贯性）。"""
     if author_name and not post_author_matches_pid(soup, pid, author_name):
         return ""
 
@@ -453,31 +426,8 @@ def extract_post_content_by_pid(soup, pid, author_name=None, strip_toc_links=Fal
     if not content_td:
         return ""
 
-    quote = content_td.find("div", class_="quote")
-    if quote:
-        quote.parent.decompose()
-
-    for elem in ["img", "ignore_js_op", ("i", {"class": "pstatus"})]:
-        tag_name, attrs = elem if isinstance(elem, tuple) else (elem, {})
-        for tag in content_td.find_all(tag_name, attrs=attrs):
-            tag.decompose()
-
-    if strip_toc_links:
-        for tindex_div in content_td.find_all("div", class_="tindex"):
-            tindex_div.decompose()
-        for a_tag in content_td.find_all("a", href=re.compile(r"goto=findpost")):
-            a_tag.decompose()
-
-    post_content = ""
-    for el in content_td.children:
-        if el.name == "div" and el.get("class") and "cm" in el.get("class"):
-            break
-        if el.name or isinstance(el, str):
-            text = el.get_text(separator="\n").strip() if el.name else el.strip()
-            if clean_text := re.sub(r"\n+", "\n", text):
-                post_content += clean_text + "\n"
-
-    return post_content.strip()
+    strip_forum_post_noise(content_td, strip_toc_links=strip_toc_links)
+    return extract_clean_html_text(content_td, stop_on_cm=True)
 
 
 def collect_precise_posts_from_page(session, soup, page_url, toc_items, collected, collected_images, save_dir, base_name, export_epub, cancel_event=None):
@@ -575,21 +525,21 @@ def build_precise_content_from_toc(session, first_page_soup, first_page_url, toc
             if len(collected) >= total:
                 break
 
-    chapter_titles = []
-    chapter_parts = []
-    chapter_images = []
+    chapters = []
     for idx, item in enumerate(toc_items):
         chapter_text = collected.get(idx, "")
         if not chapter_text:
             logger.warning(f"目录项未抓到正文，已跳过：{item['title']} (pid={item['pid']})")
             continue
-        chapter_title = item["title"] or str(len(chapter_titles) + 1)
-        chapter_titles.append(chapter_title)
-        chapter_images.append(collected_images.get(idx, []))
-        chapter_parts.append(f"{chapter_title}\n\n{chapter_text}")
+        raw_title = item["title"] or f"第 {len(chapters) + 1} 章"
+        final_title, final_body = dedupe_chapter_title_and_body(raw_title, chapter_text)
+        chapters.append({
+            "title": final_title or raw_title,
+            "body": final_body,
+            "images": collected_images.get(idx, []),
+        })
 
-    content = "\n\n\n\n\n============================\n\n\n\n\n".join(chapter_parts)
-    return content.rstrip() + "\n\n\n\n\n\n\n", chapter_titles, chapter_images
+    return chapters
 
 
 def get_max_page(soup):
@@ -822,8 +772,7 @@ def handle_forum_url(
         max_page = get_max_page(soupt)
         logger.info(f"作者页总页数：{max_page}")
 
-        chapter_titles = None
-        chapter_images = None
+        chapters = []
         cover_image_path = None
         base_name = f"{clean_filename(title)}_{clean_filename(author)}"
 
@@ -874,12 +823,12 @@ def handle_forum_url(
                 )
 
         if toc_items:
-            logger.info(f"检测到前三篇发言中的目录链接 {len(toc_items)} 个，启用 pid 精确下载模式")
+            logger.info(f"智能识别到正文目录 {len(toc_items)} 项，启用 pid 精确下载模式")
             update_status(f"检测到目录，开始高速抓取 {len(toc_items)} 章...")
-            content, chapter_titles, chapter_images = build_precise_content_from_toc(
+            chapters = build_precise_content_from_toc(
                 session, soupt, first_final_url, toc_items, author_page_base, max_page, save_dir, base_name, export_epub, cancel_event=cancel_event
             )
-            if not content.strip():
+            if not chapters:
                 raise Exception("检测到目录，但没有成功提取到任何章节正文")
             if not remote_signature:
                 if max_page > 1 and cached_last_page_soup is None:
@@ -897,7 +846,7 @@ def handle_forum_url(
         else:
             logger.info(f"按作者全部楼层抓取，共 {max_page} 页")
             update_status(f"正在抓取第 1/{max_page} 页...")
-            content = extract_novel_content(soupt, author, False)
+            chapters = extract_novel_posts(soupt, author, False)
             for page_idx in range(2, max_page + 1):
                 check_cancelled(cancel_event)
                 update_status(f"正在抓取第 {page_idx}/{max_page} 页...")
@@ -911,7 +860,9 @@ def handle_forum_url(
                     )
                     if page_idx == max_page:
                         cached_last_page_soup = next_soup
-                content += extract_novel_content(next_soup, author, False)
+                chapters.extend(extract_novel_posts(next_soup, author, False))
+            if not chapters:
+                raise Exception("未提取到任何作者正文楼层")
             if not remote_signature:
                 remote_signature = _compute_forum_remote_signature(title, max_page, toc_items, cached_last_page_soup)
 
@@ -921,18 +872,16 @@ def handle_forum_url(
         if export_txt:
             file_path = os.path.join(save_dir, f"{base_name}.txt")
             with open(file_path, "w", encoding="utf-8") as f:
-                f.write(content.strip())
+                f.write(format_novel_txt(title, author, chapters))
             saved_files.append(file_path)
         if export_epub:
             epub_path = os.path.join(save_dir, f"{base_name}.epub")
             build_epub(
                 title,
                 author,
-                content,
-                epub_path,
-                chapter_titles=chapter_titles,
+                output_path=epub_path,
+                chapters=chapters,
                 cover_image_path=cover_image_path,
-                chapter_images=chapter_images,
             )
             cleanup_epub_temp_dirs(save_dir)
             saved_files.append(epub_path)
@@ -945,7 +894,7 @@ def handle_forum_url(
             "title": title,
             "author": author,
             "saved_files": saved_files,
-            "chapter_count": len(chapter_titles) if chapter_titles else None,
+            "chapter_count": len(chapters) if toc_items else None,
             "remote_signature": remote_signature,
         }
 
