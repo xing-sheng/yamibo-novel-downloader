@@ -1223,9 +1223,12 @@
 
       $("btn-toggle-log").addEventListener("click", () => toggleLogDrawer());
       $("btn-log-close").addEventListener("click", () => toggleLogDrawer(false));
-      $("btn-log-clear").addEventListener("click", () => {
+      $("btn-log-clear").addEventListener("click", async () => {
         state.logLines = [];
         $("log-drawer-body").innerHTML = '<div class="log-empty" id="log-empty">日志已清空</div>';
+        if (window.pywebview && window.pywebview.api) {
+          await window.pywebview.api.clear_logs();
+        }
       });
       $("btn-log-copy").addEventListener("click", async () => {
         if (!state.logLines.length) return;
@@ -1280,6 +1283,20 @@
 
       updateLoginUI();
       updateSaveDirUI();
+
+      // 还原切出预览/登录前的运行状态、状态栏和实时日志历史
+      if (data.last_status && data.last_status.text) {
+        setStatus(data.last_status.text, data.last_status.color || "green");
+      }
+      if (data.task_running) {
+        window.__onBackendEvent({ type: "task_state", running: true });
+      }
+      if (Array.isArray(data.logs) && data.logs.length > 0) {
+        for (const item of data.logs) {
+          appendLogLine(item.time || "", item.level || "info", item.text || "");
+        }
+        $("log-badge-dot").classList.remove("show");
+      }
     }
 
     if (window.pywebview && window.pywebview.api) {

@@ -30,6 +30,8 @@ from .new_site import download_new_site_cover, fetch_chapters_concurrently, get_
 from .ui_bridge import (
     WebViewLogHandler,
     bind_web_window,
+    clear_log_history,
+    get_ui_snapshot,
     notify_login_state,
     notify_task_state,
     resolve_confirm,
@@ -240,23 +242,24 @@ class AppApi:
         except Exception as e:
             logger.debug(f"注入内置顶部浮条跳过：{e}")
 
-    def _restore_main_ui(self, status_msg=None, status_color="green", resume_pending=False):
+    def _restore_main_ui(self, status_msg=None, status_color="green", resume_pending=False, defer_ms=0):
         self._builtin_mode = None
         pending = self._pending_task if resume_pending else None
         self._pending_task = None
 
-        if self._window is not None:
-            self._window.load_html(self._html_content)
-
-        def _post_restore():
+        def _do_restore():
+            if defer_ms > 0:
+                time.sleep(defer_ms / 1000.0)
+            if self._window is not None:
+                self._window.load_html(self._html_content)
             time.sleep(0.45)
             notify_login_state(self._logged_in, self._logged_user)
-            if status_msg:
+            if status_msg and not (self._download_thread and self._download_thread.is_alive()):
                 update_status(status_msg, status_color)
             if pending:
                 self.start_download(pending)
 
-        threading.Thread(target=_post_restore, daemon=True).start()
+        threading.Thread(target=_do_restore, daemon=True).start()
 
     def _start_login_watcher(self):
         self._login_cancel_event.clear()
@@ -288,6 +291,7 @@ class AppApi:
         threading.Thread(target=_watch, daemon=True).start()
 
     def get_init_state(self):
+        snap = get_ui_snapshot()
         return {
             "title": APP_DISPLAY_NAME,
             "help_text": HELP_TEXT,
@@ -295,8 +299,15 @@ class AppApi:
             "draft_url": self._draft_url,
             "logged_in": self._logged_in,
             "logged_user": self._logged_user,
+            "task_running": snap["task_running"],
+            "last_status": snap["status"],
+            "logs": snap["logs"],
             "bg_data_uri": load_background_data_uri(),
         }
+
+    def clear_logs(self):
+        clear_log_history()
+        return {"ok": True}
 
     def save_preferences(self, prefs):
         if isinstance(prefs, dict):
@@ -323,6 +334,21 @@ class AppApi:
         except Exception:
             return {"text": ""}
 
+    def _enter_builtin_login(self, pending_task=None, defer_ms=0):
+        if not self._window:
+            return
+        self._pending_task = pending_task
+        self._builtin_mode = "login"
+
+        def _nav():
+            if defer_ms > 0:
+                time.sleep(defer_ms / 1000.0)
+            if self._window is not None and self._builtin_mode == "login":
+                self._window.load_url(FORUM_LOGIN_URL)
+                self._start_login_watcher()
+
+        threading.Thread(target=_nav, daemon=True).start()
+
     def open_builtin_login(self, draft_url="", username="", password=""):
         if not self._window:
             return {"ok": False}
@@ -334,16 +360,8 @@ class AppApi:
             self._config["password"] = password.strip()
         if username or password:
             save_config(self._config)
-        self._enter_builtin_login(pending_task=None)
+        self._enter_builtin_login(pending_task=None, defer_ms=60)
         return {"ok": True}
-
-    def _enter_builtin_login(self, pending_task=None):
-        if not self._window:
-            return
-        self._pending_task = pending_task
-        self._builtin_mode = "login"
-        self._window.load_url(FORUM_LOGIN_URL)
-        self._start_login_watcher()
 
     def open_builtin_preview(self, raw_url=""):
         if not self._window:
@@ -363,13 +381,18 @@ class AppApi:
             return {"ok": False}
         self._pending_task = None
         self._builtin_mode = "preview"
-        self._window.load_url(target)
+
+        def _nav():
+            time.sleep(0.06)
+            if self._window is not None and self._builtin_mode == "preview":
+                self._window.load_url(target)
+
+        threading.Thread(target=_nav, daemon=True).start()
         return {"ok": True}
 
     def cancel_builtin_login(self):
         was_preview = self._builtin_mode == "preview"
         self._login_cancel_event.set()
-        # 预览模式返回时顺手同步可能产生的登录态 Cookie
         if was_preview and self._window is not None:
             try:
                 cur_url = self._window.get_current_url() or ""
@@ -384,7 +407,8 @@ class AppApi:
                             self._logged_user = logged_user or self._config.get("username", "")
             except Exception:
                 pass
-        self._restore_main_ui(status_msg="已返回下载器", status_color="green", resume_pending=False)
+        # 延迟 60ms 再切回主界面，确保当前 JS 回调先安全返回，避免 pywebview 回调销毁报错
+        self._restore_main_ui(status_msg=None, resume_pending=False, defer_ms=60)
         return {"ok": True}
 
     def cancel_download(self):

@@ -9,6 +9,10 @@ logger = logging.getLogger(__name__)
 _web_window = None
 _pending_confirms = {}
 _confirm_lock = threading.Lock()
+_state_lock = threading.Lock()
+_log_history = []
+_last_status = {"text": "等待开始", "color": "green"}
+_task_running = False
 
 
 def bind_web_window(window):
@@ -31,6 +35,9 @@ def emit_event(event_type, payload=None):
 
 def update_status(text, color="green"):
     clean_text = " ".join(str(text).split())
+    with _state_lock:
+        _last_status["text"] = clean_text
+        _last_status["color"] = color
     emit_event("status", {"text": clean_text, "color": color})
 
 
@@ -39,7 +46,26 @@ def push_log(text, level="info"):
     first_line = str(text or "").strip().splitlines()[0] if str(text or "").strip() else ""
     if not first_line:
         return
-    emit_event("log", {"time": ts, "level": level, "text": first_line})
+    entry = {"time": ts, "level": level, "text": first_line}
+    with _state_lock:
+        _log_history.append(entry)
+        if len(_log_history) > 300:
+            del _log_history[:-300]
+    emit_event("log", entry)
+
+
+def clear_log_history():
+    with _state_lock:
+        _log_history.clear()
+
+
+def get_ui_snapshot():
+    with _state_lock:
+        return {
+            "status": dict(_last_status),
+            "task_running": _task_running,
+            "logs": list(_log_history),
+        }
 
 
 class WebViewLogHandler(logging.Handler):
@@ -72,6 +98,9 @@ def notify_login_state(logged_in, username=""):
 
 
 def notify_task_state(running):
+    global _task_running
+    with _state_lock:
+        _task_running = bool(running)
     emit_event("task_state", {"running": bool(running)})
 
 
