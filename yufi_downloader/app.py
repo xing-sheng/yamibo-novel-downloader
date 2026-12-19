@@ -108,18 +108,44 @@ def get_background_image_path():
     return None
 
 
-def load_background_data_uri():
-    path = get_background_image_path()
-    if not path:
+def _encode_image_to_data_uri(path):
+    if not path or not os.path.isfile(path):
+        return ""
+    image_exts = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
+    if os.path.splitext(path)[1].lower() not in image_exts:
         return ""
     try:
-        mime = mimetypes.guess_type(path)[0] or "image/jpeg"
+        # 校验是否为有效图片文件（损坏或伪装文件直接判无效并回退默认图）
+        try:
+            from PIL import Image
+            with Image.open(path) as img:
+                img.verify()
+        except ImportError:
+            pass
         with open(path, "rb") as f:
-            b64 = base64.b64encode(f.read()).decode("ascii")
+            raw = f.read()
+        if not raw:
+            return ""
+        mime = mimetypes.guess_type(path)[0] or "image/jpeg"
+        b64 = base64.b64encode(raw).decode("ascii")
         return f"data:{mime};base64,{b64}"
     except Exception as e:
-        logger.warning(f"读取背景图失败：{e}")
+        logger.warning(f"读取或校验背景图失败（{path}）：{e}")
         return ""
+
+
+def load_background_data_uri(custom_path=""):
+    custom = (custom_path or "").strip()
+    if custom:
+        uri = _encode_image_to_data_uri(custom)
+        if uri:
+            return uri, True
+        logger.warning(f"自定义背景图不可用（可能已移动、删除或损坏），自动回退到默认背景图：{custom}")
+
+    default_path = get_background_image_path()
+    if not default_path:
+        return "", False
+    return _encode_image_to_data_uri(default_path), False
 
 
 def get_app_icon_path():
@@ -134,17 +160,18 @@ def get_app_icon_path():
     return None
 
 
-def load_ui_html():
+def load_ui_html(config=None):
     candidates = [
         resource_path(os.path.join("yufi_downloader", "web", "index.html")),
         resource_path(os.path.join("web", "index.html")),
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "web", "index.html"),
     ]
+    custom_bg = (config or {}).get("custom_bg_path", "") if isinstance(config, dict) else ""
     for path in candidates:
         if os.path.isfile(path):
             with open(path, "r", encoding="utf-8") as f:
                 html = f.read()
-            bg_uri = load_background_data_uri()
+            bg_uri, _ = load_background_data_uri(custom_bg)
             if bg_uri:
                 html = html.replace("__YUFI_BG_DATA_URI__", bg_uri)
             else:
@@ -327,6 +354,8 @@ class AppApi:
 
     def get_init_state(self):
         snap = get_ui_snapshot()
+        custom_bg = (self._config.get("custom_bg_path") or "").strip()
+        bg_is_custom = bool(custom_bg and _encode_image_to_data_uri(custom_bg))
         return {
             "title": APP_DISPLAY_NAME,
             "help_text": HELP_TEXT,
@@ -334,9 +363,51 @@ class AppApi:
             "logged_in": self._logged_in,
             "logged_user": self._logged_user,
             "browser_open": self._browser_panel.is_open if self._browser_panel else False,
+            "bg_is_custom": bg_is_custom,
+            "bg_path": custom_bg if bg_is_custom else "",
+            "bg_name": os.path.basename(custom_bg) if bg_is_custom else "默认内置背景",
             "task_running": snap["task_running"],
             "last_status": snap["status"],
             "logs": snap["logs"],
+        }
+
+    def select_background_image(self):
+        if not self._window:
+            return {"ok": False}
+        result = self._window.create_file_dialog(
+            webview.FileDialog.OPEN,
+            allow_multiple=False,
+            file_types=("图片文件 (*.jpg;*.jpeg;*.png;*.webp;*.bmp;*.gif)", "所有文件 (*.*)"),
+        )
+        if not result or len(result) == 0:
+            return {"ok": False, "cancelled": True}
+        chosen = result[0]
+        uri = _encode_image_to_data_uri(chosen)
+        if not uri:
+            show_error("图片不可用", "所选文件不是有效的图片或无法读取，已保持当前背景不变。")
+            return {"ok": False}
+        with self._config_lock:
+            self._config["custom_bg_path"] = chosen
+            save_config(self._config)
+        return {
+            "ok": True,
+            "data_uri": uri,
+            "is_custom": True,
+            "path": chosen,
+            "name": os.path.basename(chosen),
+        }
+
+    def reset_background_image(self):
+        with self._config_lock:
+            self._config["custom_bg_path"] = ""
+            save_config(self._config)
+        uri, _ = load_background_data_uri("")
+        return {
+            "ok": True,
+            "data_uri": uri,
+            "is_custom": False,
+            "path": "",
+            "name": "默认内置背景",
         }
 
     def save_preferences(self, prefs):
@@ -835,7 +906,7 @@ def main():
         except Exception:
             pass
     config = load_config()
-    html_content = load_ui_html()
+    html_content = load_ui_html(config)
     api = AppApi(config)
     icon_path = get_app_icon_path()
     app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()

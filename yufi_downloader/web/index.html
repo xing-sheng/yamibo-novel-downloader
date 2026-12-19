@@ -715,7 +715,7 @@
     }
 
     .help-card {
-      width: min(560px, 94vw);
+      width: min(720px, 94vw);
     }
 
     .help-version-badge {
@@ -1590,6 +1590,17 @@
             </div>
           </div>
         </div>
+
+        <div class="help-section">
+          <div class="help-section-title">界面背景图</div>
+          <div class="maint-row">
+            <div class="maint-info" id="help-bg-info">当前背景：<strong>默认内置背景</strong></div>
+            <div class="maint-actions">
+              <button class="btn btn-sm" id="btn-pick-bg">更换背景图</button>
+              <button class="btn btn-sm" id="btn-reset-bg" style="display: none;">恢复默认</button>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-primary" id="btn-close-help" style="height: 30px;">关闭</button>
@@ -1696,6 +1707,20 @@
         $("btn-help-login").textContent = "内置网页登录";
         $("btn-logout").style.display = "none";
       }
+    }
+
+    function updateBgUI(isCustom, name, fullPath) {
+      const info = $("help-bg-info");
+      const safeName = String(name || "默认内置背景").replace(/</g, "&lt;");
+      info.innerHTML = `当前背景：<strong>${safeName}</strong>`;
+      info.title = fullPath || "默认内置背景";
+      $("btn-reset-bg").style.display = isCustom ? "inline-flex" : "none";
+    }
+
+    function applyBackgroundUri(dataUri) {
+      const layer = $("bg-layer");
+      if (!layer) return;
+      layer.style.backgroundImage = dataUri ? `url("${dataUri}")` : "";
     }
 
     function updateSaveDirUI() {
@@ -2659,6 +2684,22 @@
         await window.pywebview.api.logout_forum();
       });
 
+      $("btn-pick-bg").addEventListener("click", async () => {
+        const res = await window.pywebview.api.select_background_image();
+        if (res && res.ok) {
+          applyBackgroundUri(res.data_uri || "");
+          updateBgUI(true, res.name, res.path);
+        }
+      });
+
+      $("btn-reset-bg").addEventListener("click", async () => {
+        const res = await window.pywebview.api.reset_background_image();
+        if (res && res.ok) {
+          applyBackgroundUri(res.data_uri || "");
+          updateBgUI(false, res.name, "");
+        }
+      });
+
       const pickSaveDir = async () => {
         const res = await window.pywebview.api.select_download_dir();
         if (res && res.path) {
@@ -2816,6 +2857,7 @@
 
       updateLoginUI();
       updateSaveDirUI();
+      updateBgUI(Boolean(data.bg_is_custom), data.bg_name || "默认内置背景", data.bg_path || "");
       updateBrowserPanelUI(Boolean(data.browser_open));
 
       // 还原切出预览/登录前的运行状态、状态栏和实时日志历史
