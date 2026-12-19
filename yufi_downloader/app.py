@@ -328,6 +328,27 @@ class AppApi:
             return {"path": chosen}
         return {"path": ""}
 
+    def open_download_dir(self):
+        save_dir = (self._config.get("save_dir") or "").strip()
+        if not save_dir:
+            show_error("未选择保存位置", "请先点击「保存位置」选择一个保存文件夹。")
+            return {"ok": False}
+        norm_dir = os.path.normpath(save_dir)
+        if not os.path.isdir(norm_dir):
+            show_error("文件夹不存在", f"当前保存位置不存在：\n{norm_dir}\n\n请重新选择有效的保存文件夹。")
+            return {"ok": False}
+        try:
+            if os.name == "nt":
+                os.startfile(norm_dir)
+            else:
+                import subprocess
+                opener = "open" if sys.platform == "darwin" else "xdg-open"
+                subprocess.Popen([opener, norm_dir])
+            return {"ok": True}
+        except Exception as e:
+            show_error("打开文件夹失败", f"无法打开目录：{norm_dir}\n原因：{e}")
+            return {"ok": False}
+
     def paste_clipboard(self):
         try:
             return {"text": read_clipboard_text()}
