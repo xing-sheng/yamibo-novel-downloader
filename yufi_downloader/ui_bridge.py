@@ -53,6 +53,14 @@ def update_progress(value, text):
         root.after(0, _update)
 
 
+def show_error(title, message):
+    """线程安全地弹出错误对话框。"""
+    if root is not None:
+        root.after(0, lambda: tk_messagebox.showerror(title, message))
+    else:
+        tk_messagebox.showerror(title, message)
+
+
 def ask_user_confirm(title, message):
     result = [False]
     event = threading.Event()

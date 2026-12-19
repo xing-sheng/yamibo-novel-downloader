@@ -14,7 +14,8 @@ import requests
 import tkinter.messagebox as tk_messagebox
 from tkinter import filedialog
 
-from .ui_bridge import bind_progress_widgets, update_progress
+from .error_messages import format_user_error
+from .ui_bridge import bind_progress_widgets, show_error, update_progress
 from .utils import find_browser_executable
 
 root = None
@@ -311,9 +312,17 @@ def update_driver_thread():
             root.after(0, lambda: label_driver_version.configure(text=f"当前{browser_type.capitalize()}Driver版本: {get_local_driver_version(browser_type)}",text_color="orange"))
 
     except Exception as e:
-        # 修复：将异常信息转为字符串，避免闭包作用域问题
-        error_msg = str(e)
-        root.after(0, lambda: tk_messagebox.showerror("更新失败", f"发生错误: {error_msg}"))
+        cur_browser = browser_var.get() if browser_var is not None else ""
+        cur_driver = "chromedriver.exe" if cur_browser == "chrome" else "msedgedriver.exe"
+        app_dir = os.path.dirname(sys.executable) if hasattr(sys, '_MEIPASS') else os.getcwd()
+        err_title, _, err_dialog = format_user_error(
+            e,
+            browser_type=cur_browser,
+            driver_exe=cur_driver,
+            log_path=os.path.join(app_dir, "crawl_log.log"),
+            stage="driver_update",
+        )
+        show_error(err_title, err_dialog)
     finally:
         # 确保progress_window正确销毁，避免内存泄漏
         def cleanup():

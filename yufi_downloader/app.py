@@ -18,9 +18,10 @@ from .driver_update import (
     get_local_driver_version, select_chrome_path, select_edge_path, update_driver,
 )
 from .epub_builder import build_epub
+from .error_messages import format_user_error
 from .forum import handle_forum_url
 from .new_site import download_new_site_cover, fetch_chapters_concurrently, get_chapter_links
-from .ui_bridge import bind_main_window, bind_status_label, update_status
+from .ui_bridge import bind_main_window, bind_status_label, show_error, update_status
 from .utils import clean_filename, cleanup_epub_temp_dirs, load_config, resource_path, save_config
 
 logger = logging.getLogger(__name__)
@@ -144,7 +145,17 @@ def download_novel_task(url, save_dir, username, password):
             update_status("不支持的URL格式", "red")
             tk_messagebox.showerror("错误", "不支持的URL格式")
     except Exception as e:
-        update_status(f"任务异常: {e}", "red")
+        logger.error(f"下载任务异常：{e}\n{traceback.format_exc()}")
+        app_dir = os.path.dirname(sys.executable) if hasattr(sys, '_MEIPASS') else os.getcwd()
+        cur_browser = browser_var.get() if "browser_var" in globals() else ""
+        err_title, status_short, err_dialog = format_user_error(
+            e,
+            browser_type=cur_browser,
+            log_path=os.path.join(app_dir, "crawl_log.log"),
+            stage="download",
+        )
+        update_status(status_short, "red")
+        show_error(err_title, err_dialog)
     finally:
         root.after(0, lambda: start_btn.configure(state="normal"))
         download_thread = None

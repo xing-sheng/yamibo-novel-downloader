@@ -19,8 +19,9 @@ from selenium.webdriver.support.ui import WebDriverWait
 from selenium.webdriver.support import expected_conditions as EC
 
 from .epub_builder import build_epub
+from .error_messages import format_user_error
 from .login import forum_login_required, get_page_text, login_bbs_with_popup
-from .ui_bridge import update_status
+from .ui_bridge import show_error, update_status
 from .utils import clean_filename, cleanup_epub_temp_dirs, find_browser_executable
 
 logger = logging.getLogger(__name__)
@@ -890,22 +891,17 @@ def handle_forum_url(url, save_dir, username, password, browser_type, chrome_pat
         if driver_tail:
             err += f"\n--- driver_verbose.log 关键日志 ---\n{driver_tail}"
         logger.error(err)
-        update_status(f"爬取失败：{e}", "red")
-
-        err_lower = str(e).lower()
-        if "only supports" in err_lower and "version" in err_lower:
-            hint = f"原因：浏览器已自动升级，当前 {driver_exe} 版本不匹配。\n解决方法：点击左上角「更新浏览器驱动」后再试。"
-        else:
-            hint = (
-                f"排查建议：\n"
-                f"1. 确认已完整解压到普通文件夹（不要在压缩包内直接双击运行）\n"
-                f"2. 确认 {driver_exe} 在程序同级目录且版本与浏览器一致（可点「更新浏览器驱动」）\n"
-                f"3. 尝试先完全退出后台浏览器进程，或临时放行杀毒软件拦截\n"
-                f"4. 详细驱动日志已写入：{driver_log_path}"
-            )
-            if driver_tail:
-                hint += f"\n\n驱动日志摘要：\n{driver_tail[:400]}"
-        tk_messagebox.showerror("错误", f"{e}\n\n{hint}")
+        err_title, status_short, err_dialog = format_user_error(
+            e,
+            browser_type=browser_type,
+            driver_exe=driver_exe,
+            log_path=os.path.join(app_dir, "crawl_log.log"),
+            driver_log_path=driver_log_path,
+            driver_tail=driver_tail,
+            stage="download",
+        )
+        update_status(status_short, "red")
+        show_error(err_title, err_dialog)
 
     finally:
         try:
