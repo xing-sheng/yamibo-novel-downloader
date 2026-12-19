@@ -338,8 +338,9 @@ class AppApi:
 
     def save_preferences(self, prefs):
         if isinstance(prefs, dict):
-            self._config.update(prefs)
-            save_config(self._config)
+            with self._config_lock:
+                self._config.update(prefs)
+                save_config(self._config)
         return {"ok": True}
 
     def clear_logs(self):
@@ -651,13 +652,15 @@ class AppApi:
                 show_info("提示", "已有下载任务正在运行中，请等待当前任务完成。")
                 return {"started": False}
 
-            self._config.update({
-                "save_dir": save_dir,
-                "output_txt": export_txt,
-                "output_epub": export_epub,
-                "skip_toc_detection": skip_toc,
-            })
-            save_config(self._config)
+            with self._config_lock:
+                self._config.update({
+                    "draft_url": url,
+                    "save_dir": save_dir,
+                    "output_txt": export_txt,
+                    "output_epub": export_epub,
+                    "skip_toc_detection": skip_toc,
+                })
+                save_config(self._config)
 
             self._cancel_event.clear()
             notify_task_state(True)

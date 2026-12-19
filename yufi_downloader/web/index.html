@@ -2300,6 +2300,7 @@
               urlInput.value = ev.url;
               urlInput.classList.add("captured");
               setTimeout(() => urlInput.classList.remove("captured"), 900);
+              persistPrefs();
             } else {
               badge.textContent = `● 已识别${label}：${ev.url}`;
               badge.title = `${ev.url}（点击手动填入，或勾选左侧「自动识别填充」）`;
@@ -2489,6 +2490,7 @@
           urlInput.classList.add("captured");
           setTimeout(() => urlInput.classList.remove("captured"), 900);
           $("page-detect-badge").textContent = `● 已识别${label}，已自动填入下方链接`;
+          persistPrefs();
         }
       });
       $("page-detect-badge").addEventListener("click", () => {
@@ -2497,6 +2499,7 @@
         urlInput.value = state.lastDetectedUrl;
         urlInput.classList.add("captured");
         setTimeout(() => urlInput.classList.remove("captured"), 900);
+        persistPrefs();
       });
 
       $("btn-logout").addEventListener("click", async () => {
@@ -2522,11 +2525,20 @@
         await window.pywebview.api.open_download_dir();
       });
 
+      let urlSaveTimer = null;
+      const scheduleUrlSave = () => {
+        clearTimeout(urlSaveTimer);
+        urlSaveTimer = setTimeout(() => persistPrefs(), 250);
+      };
+      $("input-url").addEventListener("input", scheduleUrlSave);
+      $("input-url").addEventListener("change", () => persistPrefs());
+
       $("btn-paste").addEventListener("click", async () => {
         const res = await window.pywebview.api.paste_clipboard();
         if (res && res.text) {
           $("input-url").value = res.text;
           $("input-url").focus();
+          persistPrefs();
         } else {
           openModal({ level: "info", title: "提示", message: "剪贴板中没有可用文本。" });
         }
@@ -2634,8 +2646,9 @@
       state.loggedIn = Boolean(data.logged_in);
       state.loggedUser = data.logged_user || "";
 
-      if (data.draft_url) {
-        $("input-url").value = data.draft_url;
+      const savedDraftUrl = data.draft_url || (data.config && data.config.draft_url) || "";
+      if (savedDraftUrl) {
+        $("input-url").value = savedDraftUrl;
       }
 
       $("chk-skip-toc").checked = Boolean(data.config.skip_toc_detection);
