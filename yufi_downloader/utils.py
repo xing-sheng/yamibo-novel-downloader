@@ -29,15 +29,25 @@ def load_config():
         try:
             with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-                return data if isinstance(data, dict) else {}
+                if isinstance(data, dict):
+                    # 自动清理历史遗留的明文账号/密码字段，提升本地安全性
+                    removed = False
+                    for secret_key in ("username", "password"):
+                        if secret_key in data:
+                            data.pop(secret_key, None)
+                            removed = True
+                    if removed:
+                        save_config(data)
+                    return data
         except (json.JSONDecodeError, OSError) as e:
             logger.warning(f"读取配置文件失败，将使用默认配置：{e}")
     return {}
 
 
 def save_config(config):
+    clean = {k: v for k, v in (config or {}).items() if k not in ("username", "password")}
     with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
-        json.dump(config, f, ensure_ascii=False, indent=2)
+        json.dump(clean, f, ensure_ascii=False, indent=2)
 
 
 def clean_filename(filename):

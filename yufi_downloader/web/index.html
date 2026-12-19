@@ -376,11 +376,11 @@
       font-weight: 700;
     }
 
-    /* 第 2 行：左右两栏表单 */
-    .form-grid {
-      display: grid;
-      grid-template-columns: minmax(280px, 1.45fr) minmax(220px, 1fr);
-      gap: 8px 12px;
+    /* 第 2 行：全宽表单（URL 与保存位置各占满整行） */
+    .form-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
     }
 
     .field-row {
@@ -388,22 +388,6 @@
       align-items: center;
       gap: 7px;
       min-width: 0;
-    }
-
-    .field-label {
-      width: 52px;
-      height: 28px;
-      flex-shrink: 0;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      border-radius: 7px;
-      background: rgba(14, 18, 30, 0.44);
-      border: 1px solid rgba(255, 255, 255, 0.28);
-      font-size: 12px;
-      font-weight: 500;
-      color: #ffffff;
-      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
     }
 
     .glass-input-wrap {
@@ -440,31 +424,6 @@
       background: var(--glass-input-focus);
       border-color: rgba(130, 182, 255, 0.85);
       box-shadow: 0 0 0 2px rgba(76, 141, 255, 0.28);
-    }
-
-    .glass-input.with-eye {
-      padding-right: 32px;
-    }
-
-    .eye-btn {
-      position: absolute;
-      right: 5px;
-      width: 24px;
-      height: 24px;
-      border: none;
-      border-radius: 6px;
-      background: transparent;
-      color: rgba(255, 255, 255, 0.75);
-      cursor: pointer;
-      font-size: 12px;
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-    }
-
-    .eye-btn:hover {
-      background: rgba(255, 255, 255, 0.14);
-      color: #ffffff;
     }
 
     .path-display {
@@ -859,7 +818,7 @@
         </div>
       </div>
 
-      <div class="form-grid">
+      <div class="form-stack">
         <div class="field-row">
           <button class="btn btn-sm" id="btn-paste" style="width: 72px;">粘贴</button>
           <div class="glass-input-wrap">
@@ -868,25 +827,10 @@
         </div>
 
         <div class="field-row">
-          <span class="field-label">用户名</span>
-          <div class="glass-input-wrap">
-            <input class="glass-input" id="input-username" type="text" placeholder="已内置登录或下新站可留空" />
-          </div>
-        </div>
-
-        <div class="field-row">
           <button class="btn btn-sm" id="btn-save-dir" style="width: 72px;">保存位置</button>
           <div class="glass-input-wrap">
             <div class="path-display empty" id="save-dir-display" title="点击选择保存文件夹">未选择保存文件夹</div>
             <button class="open-dir-btn" id="btn-open-dir" type="button" title="在资源管理器中打开保存文件夹">打开</button>
-          </div>
-        </div>
-
-        <div class="field-row">
-          <span class="field-label">密码</span>
-          <div class="glass-input-wrap">
-            <input class="glass-input with-eye" id="input-password" type="password" placeholder="论坛登录密码" />
-            <button class="eye-btn" id="btn-toggle-pwd" type="button" title="显示/隐藏密码">👁</button>
           </div>
         </div>
       </div>
@@ -934,7 +878,7 @@
         <div class="help-section">
           <div class="help-section-title">使用说明</div>
           <ul class="help-list">
-            <li><b>论坛登录</b>：可填账号密码静默自动登录，也可直接点「内置网页登录」在软件内完成登录（登录态自动保存，无需每次重登，也不会弹出外部浏览器）。</li>
+            <li><b>论坛登录</b>：点击「内置网页登录」直接在百合会官方页面登录，软件不保存任何明文密码，登录态自动持久化（未登录直接点下载也会自动跳转登录并续传）。</li>
             <li><b>不识别目录</b>：默认从作者前 3 篇发言识别目录以精确分章；若被非目录链接误导导致漏章，勾选此项直接按作者全部楼层抓取。</li>
             <li><b>新站下载</b>：新站小说无需登录，直接粘贴含 <code class="url-code">novel/编号</code> 的目录页链接即可高速并发下载。</li>
           </ul>
@@ -994,11 +938,15 @@
         const label = state.loggedUser ? `已登录 (${state.loggedUser})` : "已登录";
         text.textContent = `论坛：${label}`;
         helpInfo.innerHTML = `当前状态：<strong>${label.replace(/</g, "&lt;")}</strong>`;
+        $("btn-builtin-login").textContent = "切换账号";
+        $("btn-help-login").textContent = "切换账号";
         $("btn-logout").style.display = "inline-flex";
       } else {
         dot.classList.remove("online");
         text.textContent = "论坛：未登录";
         helpInfo.innerHTML = "当前状态：<strong>未登录</strong>";
+        $("btn-builtin-login").textContent = "内置网页登录";
+        $("btn-help-login").textContent = "内置网页登录";
         $("btn-logout").style.display = "none";
       }
     }
@@ -1090,8 +1038,6 @@
         output_txt: $("chk-txt").checked,
         output_epub: $("chk-epub").checked,
         save_dir: state.saveDir,
-        username: $("input-username").value.trim(),
-        password: $("input-password").value.trim(),
       });
     }
 
@@ -1178,8 +1124,7 @@
         $("help-modal-backdrop").classList.remove("open");
         await window.pywebview.api.open_builtin_login(
           $("input-url").value.trim(),
-          $("input-username").value.trim(),
-          $("input-password").value.trim()
+          state.loggedIn
         );
       };
       $("btn-builtin-login").addEventListener("click", triggerBuiltinLogin);
@@ -1213,11 +1158,6 @@
         }
       });
 
-      $("btn-toggle-pwd").addEventListener("click", () => {
-        const inp = $("input-password");
-        inp.type = inp.type === "password" ? "text" : "password";
-      });
-
       $("btn-help").addEventListener("click", () => {
         $("help-modal-backdrop").classList.add("open");
       });
@@ -1236,8 +1176,6 @@
         await window.pywebview.api.start_download({
           url: $("input-url").value.trim(),
           save_dir: state.saveDir,
-          username: $("input-username").value.trim(),
-          password: $("input-password").value.trim(),
           skip_toc_detection: $("chk-skip-toc").checked,
           output_txt: $("chk-txt").checked,
           output_epub: $("chk-epub").checked,
@@ -1309,8 +1247,6 @@
         $("input-url").value = data.draft_url;
       }
 
-      $("input-username").value = data.config.username || "";
-      $("input-password").value = data.config.password || "";
       $("chk-skip-toc").checked = Boolean(data.config.skip_toc_detection);
       $("chk-txt").checked = data.config.output_txt !== undefined ? Boolean(data.config.output_txt) : true;
       $("chk-epub").checked = Boolean(data.config.output_epub);

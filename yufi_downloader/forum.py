@@ -18,7 +18,6 @@ from .login import (
     ForumLoginRequiredError,
     check_forum_session,
     create_forum_session,
-    login_forum_http,
     page_requires_login,
 )
 from .ui_bridge import notify_login_state, show_error, update_status
@@ -604,10 +603,10 @@ def find_core_title_and_modifiers(title):
     return core_title + "".join(modifier_blocks)
 
 
-def handle_forum_url(url, save_dir, username, password, export_txt, export_epub, skip_toc_detection=False, cancel_event=None):
-    """纯 HTTP + 持久化 Cookie 抓取百合会论坛文章（零浏览器弹窗、零 WebDriver）。
+def handle_forum_url(url, save_dir, export_txt, export_epub, skip_toc_detection=False, cancel_event=None):
+    """纯 HTTP + 持久化 Cookie 抓取百合会论坛文章（零浏览器弹窗、零 WebDriver、不保存明文密码）。
 
-    若未登录且无法通过静默 HTTP 登录，则抛出 ForumLoginRequiredError 交由主界面拉起内置网页登录。
+    若未登录或登录态失效，则抛出 ForumLoginRequiredError 交由主界面自动拉起内置网页登录。
     """
     app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
     try:
@@ -624,11 +623,7 @@ def handle_forum_url(url, save_dir, username, password, export_txt, export_epub,
             logger.info(f"复用已保存论坛登录态：{logged_user}")
         else:
             notify_login_state(False, "")
-            if username and password:
-                logged_user = login_forum_http(session, username, password)
-                notify_login_state(True, logged_user)
-            else:
-                raise ForumLoginRequiredError("尚未登录百合会论坛，将自动打开内置网页登录。")
+            raise ForumLoginRequiredError("尚未登录百合会论坛，将自动打开内置网页登录。")
 
         check_cancelled(cancel_event)
         update_status("正在加载帖子首页...")

@@ -195,9 +195,13 @@ class AppApi:
             if is_login_mode
             else "内置原帖预览 — 可直接查看页面实际情况或完成验证"
         )
-        u_json = json.dumps(self._config.get("username", "") if is_login_mode else "", ensure_ascii=False)
-        p_json = json.dumps(self._config.get("password", "") if is_login_mode else "", ensure_ascii=False)
         banner_json = json.dumps(banner_text, ensure_ascii=False)
+        keep_cookie_js = (
+            "const keep = document.querySelector(\"form[name='login'] input[name='cookietime']\");"
+            "if (keep && !keep.checked) keep.checked = true;"
+            if is_login_mode
+            else ""
+        )
         inject_js = f"""
         (function() {{
           if (!document.getElementById('yufi-login-banner')) {{
@@ -232,16 +236,7 @@ class AppApi:
             document.body.prepend(bar);
             document.body.style.paddingTop = '48px';
           }}
-          const u = {u_json};
-          const p = {p_json};
-          if (u || p) {{
-            const uInput = document.querySelector("form[name='login'] input[name='username']");
-            const pInput = document.querySelector("form[name='login'] input[name='password']");
-            if (u && uInput && !uInput.value) uInput.value = u;
-            if (p && pInput && !pInput.value) pInput.value = p;
-            const keep = document.querySelector("form[name='login'] input[name='cookietime']");
-            if (keep && !keep.checked) keep.checked = true;
-          }}
+          {keep_cookie_js}
         }})();
         """
         try:
@@ -302,13 +297,13 @@ class AppApi:
                     continue
                 cookie_map = extract_cookies_from_webview(self._window)
                 if has_auth_cookie(cookie_map):
-                    save_cookie_dict(cookie_map, username=self._config.get("username", ""))
+                    save_cookie_dict(cookie_map, username="")
                     session = create_forum_session()
                     ok, logged_user = check_forum_session(session)
                     if ok and self._builtin_mode == "login" and self._mode_token == watch_token:
                         self._logged_in = True
-                        self._logged_user = logged_user or self._config.get("username", "")
-                        logger.info(f"内置网页登录成功：{self._logged_user}")
+                        self._logged_user = logged_user
+                        logger.info(f"内置网页登录成功：{self._logged_user or '已登录'}")
                         self._restore_main_ui(
                             status_msg=f"论坛已登录：{self._logged_user}" if self._logged_user else "论坛已登录（Cookie 已保存）",
                             status_color="green",
@@ -400,17 +395,21 @@ class AppApi:
 
         threading.Thread(target=_nav, daemon=True).start()
 
-    def open_builtin_login(self, draft_url="", username="", password=""):
+    def open_builtin_login(self, draft_url="", force_switch=False):
         if not self._window:
             return {"ok": False}
         if draft_url:
             self._draft_url = draft_url.strip()
-        if username:
-            self._config["username"] = username.strip()
-        if password:
-            self._config["password"] = password.strip()
-        if username or password:
-            save_config(self._config)
+        # 如果已登录且点击了「切换账号」，先清理旧 Cookie 避免被立即弹回主界面
+        if force_switch or self._logged_in:
+            clear_saved_cookies()
+            self._logged_in = False
+            self._logged_user = ""
+            try:
+                self._window.clear_cookies()
+            except Exception:
+                pass
+            notify_login_state(False, "")
         self._enter_builtin_login(pending_task=None, defer_ms=60)
         return {"ok": True}
 
@@ -453,12 +452,12 @@ class AppApi:
                 if "yamibo.com" in cur_url:
                     cookie_map = extract_cookies_from_webview(self._window)
                     if has_auth_cookie(cookie_map):
-                        save_cookie_dict(cookie_map, username=self._config.get("username", ""))
+                        save_cookie_dict(cookie_map, username="")
                         session = create_forum_session()
                         ok, logged_user = check_forum_session(session)
                         if ok:
                             self._logged_in = True
-                            self._logged_user = logged_user or self._config.get("username", "")
+                            self._logged_user = logged_user
             except Exception:
                 pass
         # 延迟 60ms 再切回主界面，确保当前 JS 回调先安全返回，避免 pywebview 回调销毁报错
@@ -495,8 +494,6 @@ class AppApi:
         payload = payload or {}
         url = (payload.get("url") or "").strip()
         save_dir = (payload.get("save_dir") or self._config.get("save_dir") or "").strip()
-        username = (payload.get("username") or "").strip()
-        password = (payload.get("password") or "").strip()
         export_txt = bool(payload.get("output_txt", True))
         export_epub = bool(payload.get("output_epub", False))
         skip_toc = bool(payload.get("skip_toc_detection", False))
@@ -519,8 +516,6 @@ class AppApi:
 
             self._config.update({
                 "save_dir": save_dir,
-                "username": username,
-                "password": password,
                 "output_txt": export_txt,
                 "output_epub": export_epub,
                 "skip_toc_detection": skip_toc,
@@ -533,8 +528,6 @@ class AppApi:
             task_snapshot = {
                 "url": url,
                 "save_dir": save_dir,
-                "username": username,
-                "password": password,
                 "output_txt": export_txt,
                 "output_epub": export_epub,
                 "skip_toc_detection": skip_toc,
@@ -550,8 +543,6 @@ class AppApi:
     def _run_download_task(self, task):
         url = task["url"]
         save_dir = task["save_dir"]
-        username = task["username"]
-        password = task["password"]
         export_txt = task["output_txt"]
         export_epub = task["output_epub"]
         skip_toc = task["skip_toc_detection"]
@@ -604,8 +595,6 @@ class AppApi:
                     handle_forum_url(
                         target_url,
                         save_dir,
-                        username,
-                        password,
                         export_txt,
                         export_epub,
                         skip_toc,
@@ -657,7 +646,7 @@ def main():
     app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
     storage_dir = os.path.join(app_dir, ".webview_data")
 
-    min_w, min_h = 680, 420
+    min_w, min_h = 580, 380
     try:
         saved_w = max(min_w, int(config.get("window_width", 780)))
         saved_h = max(min_h, int(config.get("window_height", 470)))

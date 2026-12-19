@@ -2,7 +2,7 @@
 
 支持从百合会新站（`www.yamibo.com/novel/...`）与百合会论坛（`bbs.yamibo.com`）下载小说，支持导出 **TXT** 与 **EPUB**（含原图封面与插图）。
 
-**零外部浏览器、零 WebDriver 驱动依赖**：采用 `pywebview`（Windows 内置 Edge WebView2）打造真半透明毛玻璃自由拉伸界面，论坛支持静默 HTTP 自动登录与软件内置网页登录（持久化 Cookie），发给别人真正做到单文件 `.exe` 开箱即用。
+**零外部浏览器、零 WebDriver 驱动、零明文密码存储**：采用 `pywebview`（Windows 内置 Edge WebView2）打造真半透明毛玻璃自由拉伸界面，论坛通过内置官方网页登录并持久化 Cookie，发给别人真正做到单文件 `.exe` 安全开箱即用。
 
 ## 目录结构
 
