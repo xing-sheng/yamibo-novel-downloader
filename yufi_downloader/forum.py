@@ -1,3 +1,5 @@
+import hashlib
+import json
 import logging
 import mimetypes
 import os
@@ -36,9 +38,9 @@ def _interruptible_sleep(seconds, cancel_event=None):
         sleep(min(0.2, rem))
 
 
-def _fetch_forum_soup(session, url, referer=FORUM_BASE_URL, retries=5, cancel_event=None, label="页面"):
+def _fetch_forum_soup(session, url, referer=FORUM_BASE_URL, retries=3, cancel_event=None, label="页面"):
     last_err = None
-    backoff_delays = (1.2, 2.5, 4.0, 6.0)
+    backoff_delays = (1.2, 2.5)
     for attempt in range(1, retries + 1):
         check_cancelled(cancel_event)
         t0 = time.time()
@@ -624,7 +626,47 @@ def find_core_title_and_modifiers(title):
     return core_title + "".join(modifier_blocks)
 
 
-def handle_forum_url(url, save_dir, export_txt, export_epub, skip_toc_detection=False, cancel_event=None):
+def _extract_last_page_post_fingerprint(page_soup):
+    """提取作者最后一页的楼层 pid、编辑时间与末尾正文长度，用于精准判断帖子是否有更新。"""
+    if page_soup is None:
+        return {}
+    pids = []
+    last_len = 0
+    last_edit = ""
+    for td in page_soup.find_all("td", id=re.compile(r"^postmessage_\d+$")):
+        pid = td.get("id", "").replace("postmessage_", "")
+        pids.append(pid)
+        last_len = len(td.get_text("", strip=True))
+        pstatus = td.find("i", class_="pstatus")
+        if pstatus:
+            last_edit = pstatus.get_text(" ", strip=True)
+    return {
+        "pids": pids,
+        "last_len": last_len,
+        "last_edit": last_edit,
+    }
+
+
+def _compute_forum_remote_signature(title, max_page, toc_items, last_page_soup):
+    payload = {
+        "title": title or "",
+        "max_page": int(max_page or 1),
+        "toc_pids": [str(item.get("pid", "")) for item in (toc_items or [])],
+        "last_page": _extract_last_page_post_fingerprint(last_page_soup),
+    }
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()
+
+
+def handle_forum_url(
+    url,
+    save_dir,
+    export_txt,
+    export_epub,
+    skip_toc_detection=False,
+    cancel_event=None,
+    expected_signature="",
+):
     """纯 HTTP + 持久化 Cookie 抓取百合会论坛文章（零浏览器弹窗、零 WebDriver、不保存明文密码）。
 
     若未登录或登录态失效，则抛出 ForumLoginRequiredError 交由主界面自动拉起内置网页登录。
@@ -673,6 +715,39 @@ def handle_forum_url(url, save_dir, export_txt, export_epub, skip_toc_detection=
         cover_image_path = None
         base_name = f"{clean_filename(title)}_{clean_filename(author)}"
 
+        if skip_toc_detection:
+            logger.info("已勾选‘不识别目录’，跳过前几篇目录识别，直接按作者全部帖子提取")
+            toc_items = []
+        else:
+            toc_items = extract_toc_links_from_first_author_post(soupt, author)
+
+        # 若携带上次指纹（书库「更新」检查），先轻量化对比最后一页与目录，无变化直接跳过全量抓取
+        cached_last_page_soup = soupt if max_page == 1 else None
+        remote_signature = ""
+        if expected_signature:
+            check_cancelled(cancel_event)
+            update_status("正在检查帖子是否有新内容...")
+            if max_page > 1:
+                cached_last_page_soup, _ = _fetch_forum_soup(
+                    session,
+                    f"{author_page_base}&page={max_page}",
+                    referer=author_page_base,
+                    cancel_event=cancel_event,
+                    label=f"作者末页（第 {max_page}/{max_page} 页）",
+                )
+            remote_signature = _compute_forum_remote_signature(title, max_page, toc_items, cached_last_page_soup)
+            if remote_signature == expected_signature:
+                elapsed = time.time() - start_time
+                logger.info(f"检查更新完成（耗时 {elapsed:.1f}s）：《{title}》无新内容，跳过下载")
+                update_status(f"《{title}》已是最新，无需更新")
+                return {
+                    "up_to_date": True,
+                    "title": title,
+                    "author": author,
+                    "remote_signature": remote_signature,
+                }
+            logger.info(f"检测到《{title}》有新内容，开始增量/全量重新抓取...")
+
         if export_epub:
             check_cancelled(cancel_event)
             cover_url = extract_cover_image_url_from_first_author_post(soupt, author)
@@ -686,12 +761,6 @@ def handle_forum_url(url, save_dir, export_txt, export_epub, skip_toc_detection=
                     "EPUB封面",
                 )
 
-        if skip_toc_detection:
-            logger.info("已勾选‘不识别目录’，跳过前几篇目录识别，直接按作者全部帖子提取")
-            toc_items = []
-        else:
-            toc_items = extract_toc_links_from_first_author_post(soupt, author)
-
         if toc_items:
             logger.info(f"检测到前三篇发言中的目录链接 {len(toc_items)} 个，启用 pid 精确下载模式")
             update_status(f"检测到目录，开始高速抓取 {len(toc_items)} 章...")
@@ -700,6 +769,19 @@ def handle_forum_url(url, save_dir, export_txt, export_epub, skip_toc_detection=
             )
             if not content.strip():
                 raise Exception("检测到目录，但没有成功提取到任何章节正文")
+            if not remote_signature:
+                if max_page > 1 and cached_last_page_soup is None:
+                    try:
+                        cached_last_page_soup, _ = _fetch_forum_soup(
+                            session,
+                            f"{author_page_base}&page={max_page}",
+                            referer=author_page_base,
+                            cancel_event=cancel_event,
+                            label=f"作者末页（第 {max_page}/{max_page} 页）",
+                        )
+                    except Exception:
+                        cached_last_page_soup = None
+                remote_signature = _compute_forum_remote_signature(title, max_page, toc_items, cached_last_page_soup)
         else:
             logger.info(f"按作者全部楼层抓取，共 {max_page} 页")
             update_status(f"正在抓取第 1/{max_page} 页...")
@@ -707,12 +789,19 @@ def handle_forum_url(url, save_dir, export_txt, export_epub, skip_toc_detection=
             for page_idx in range(2, max_page + 1):
                 check_cancelled(cancel_event)
                 update_status(f"正在抓取第 {page_idx}/{max_page} 页...")
-                sleep(random.uniform(0.15, 0.35))
-                check_cancelled(cancel_event)
-                next_soup, _ = _fetch_forum_soup(
-                    session, f"{author_page_base}&page={page_idx}", referer=author_page_base, cancel_event=cancel_event, label=f"作者页第 {page_idx}/{max_page} 页"
-                )
+                if page_idx == max_page and cached_last_page_soup is not None:
+                    next_soup = cached_last_page_soup
+                else:
+                    sleep(random.uniform(0.15, 0.35))
+                    check_cancelled(cancel_event)
+                    next_soup, _ = _fetch_forum_soup(
+                        session, f"{author_page_base}&page={page_idx}", referer=author_page_base, cancel_event=cancel_event, label=f"作者页第 {page_idx}/{max_page} 页"
+                    )
+                    if page_idx == max_page:
+                        cached_last_page_soup = next_soup
                 content += extract_novel_content(next_soup, author, False)
+            if not remote_signature:
+                remote_signature = _compute_forum_remote_signature(title, max_page, toc_items, cached_last_page_soup)
 
         check_cancelled(cancel_event)
         os.makedirs(save_dir, exist_ok=True)
@@ -740,10 +829,12 @@ def handle_forum_url(url, save_dir, export_txt, export_epub, skip_toc_detection=
         logger.info(f"保存成功（耗时 {elapsed:.1f}s）：{', '.join(saved_files)}")
         update_status(f"下载完成（用时 {elapsed:.1f}s），已保存！")
         return {
+            "up_to_date": False,
             "title": title,
             "author": author,
             "saved_files": saved_files,
             "chapter_count": len(chapter_titles) if chapter_titles else None,
+            "remote_signature": remote_signature,
         }
 
     except (ForumLoginRequiredError, DownloadCancelledError):

@@ -1,5 +1,7 @@
 import base64
 import ctypes
+import hashlib
+import json
 import logging
 import mimetypes
 import os
@@ -23,6 +25,7 @@ from .library import (
     create_folder as lib_create_folder,
     delete_books as lib_delete_books,
     delete_folder as lib_delete_folder,
+    get_recorded_signature as lib_get_recorded_signature,
     move_books as lib_move_books,
     open_book_file as lib_open_book_file,
     record_download as lib_record_download,
@@ -604,6 +607,9 @@ class AppApi:
         export_txt = ("txt" in ext_set) if ext_set else bool(self._config.get("output_txt", True))
         export_epub = ("epub" in ext_set) if ext_set else bool(self._config.get("output_epub", False))
         skip_toc = bool(self._config.get("skip_toc_detection", False))
+        expected_sig = ""
+        if old_abs_paths and all(os.path.isfile(p) for p in old_abs_paths):
+            expected_sig = lib_get_recorded_signature(target_dir, url, old_abs_paths=old_abs_paths)
 
         with self._lock:
             if self._download_thread and self._download_thread.is_alive():
@@ -612,7 +618,7 @@ class AppApi:
 
             self._cancel_event.clear()
             notify_task_state(True)
-            update_status("正在更新小说...")
+            update_status("正在检查是否有更新..." if expected_sig else "正在更新小说...")
             task_snapshot = {
                 "url": url,
                 "save_dir": target_dir,
@@ -620,6 +626,8 @@ class AppApi:
                 "output_epub": export_epub,
                 "skip_toc_detection": skip_toc,
                 "replace_old_paths": old_abs_paths,
+                "expected_signature": expected_sig,
+                "book_label": (payload.get("title") or "").strip(),
             }
             self._download_thread = threading.Thread(
                 target=self._run_download_task,
@@ -687,6 +695,8 @@ class AppApi:
         export_epub = task["output_epub"]
         skip_toc = task["skip_toc_detection"]
         replace_old_paths = task.get("replace_old_paths")
+        expected_signature = (task.get("expected_signature") or "").strip()
+        book_label = (task.get("book_label") or "").strip()
         need_builtin_login = False
 
         try:
@@ -696,6 +706,17 @@ class AppApi:
                 if not chapters:
                     update_status("未找到章节", "red")
                     show_error("未找到章节", "未能从该目录页解析到章节列表，请确认输入的是百合会新站小说目录页链接（含 novel/编号）。")
+                    return
+                new_site_sig = hashlib.sha1(
+                    json.dumps(
+                        [[c.get("url", ""), c.get("title", "")] for c in chapters],
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                ).hexdigest()
+                if expected_signature and new_site_sig == expected_signature:
+                    name_hint = f"《{book_label}》" if book_label else "该小说"
+                    logger.info(f"检查更新：{name_hint}章节无变化（共 {len(chapters)} 章），跳过下载")
+                    update_status(f"{name_hint}已是最新（共 {len(chapters)} 章），无需更新")
                     return
                 os.makedirs(save_dir, exist_ok=True)
                 chapter_results = fetch_chapters_concurrently(
@@ -742,6 +763,7 @@ class AppApi:
                     saved_paths=saved_files,
                     chapter_count=len(downloaded_chapter_titles),
                     replace_old_paths=replace_old_paths,
+                    remote_signature=new_site_sig,
                 )
                 notify_library_updated()
                 update_status("下载完成！")
@@ -755,8 +777,9 @@ class AppApi:
                         export_epub,
                         skip_toc,
                         cancel_event=self._cancel_event,
+                        expected_signature=expected_signature,
                     )
-                    if isinstance(forum_res, dict) and forum_res.get("saved_files"):
+                    if isinstance(forum_res, dict) and not forum_res.get("up_to_date") and forum_res.get("saved_files"):
                         lib_record_download(
                             target_dir=save_dir,
                             source_url=target_url,
@@ -766,6 +789,7 @@ class AppApi:
                             saved_paths=forum_res.get("saved_files"),
                             chapter_count=forum_res.get("chapter_count"),
                             replace_old_paths=replace_old_paths,
+                            remote_signature=forum_res.get("remote_signature", ""),
                         )
                         notify_library_updated()
                 except ForumLoginRequiredError as login_err:

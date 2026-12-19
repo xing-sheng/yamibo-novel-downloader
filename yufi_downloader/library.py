@@ -504,6 +504,28 @@ def reveal_in_explorer(save_dir, rel_path):
     return {"ok": True}
 
 
+def get_recorded_signature(target_dir, source_url, old_abs_paths=None):
+    """查询某本书在当前目录下上次记录的远端内容指纹，用于点击「更新」时先判断是否需要重下。"""
+    if not source_url or not target_dir:
+        return ""
+    target_dir_norm = _norm_abs(target_dir)
+    old_norms = {_norm_abs(p) for p in (old_abs_paths or []) if p}
+    with _lib_lock:
+        index_data = _load_index_unlocked()
+        for rec in index_data.get("records", []):
+            if rec.get("source_url") != source_url:
+                continue
+            sig = (rec.get("remote_signature") or "").strip()
+            if not sig:
+                continue
+            rec_files = [os.path.abspath(fp) for fp in (rec.get("files") or [])]
+            if old_norms and any(_norm_abs(fp) in old_norms for fp in rec_files):
+                return sig
+            if any(_norm_abs(os.path.dirname(fp)) == target_dir_norm for fp in rec_files):
+                return sig
+    return ""
+
+
 def record_download(
     target_dir,
     source_url,
@@ -513,6 +535,7 @@ def record_download(
     saved_paths,
     chapter_count=None,
     replace_old_paths=None,
+    remote_signature="",
 ):
     """记录本次下载元数据；若是追更/重下且作者改了标题，自动用新文件名替换旧文件。"""
     clean_saved = [os.path.abspath(p) for p in (saved_paths or []) if p and os.path.isfile(p)]
@@ -567,6 +590,8 @@ def record_download(
             matched_rec["site_kind"] = site_kind or matched_rec.get("site_kind") or ""
             if chapter_count is not None:
                 matched_rec["chapter_count"] = chapter_count
+            if remote_signature:
+                matched_rec["remote_signature"] = remote_signature
             matched_rec["downloaded_at"] = now_ts
             matched_rec["files"] = other_dir_files + clean_saved
         else:
@@ -580,6 +605,7 @@ def record_download(
                 "title": title or "",
                 "author": author or "",
                 "chapter_count": chapter_count,
+                "remote_signature": remote_signature or "",
                 "downloaded_at": now_ts,
                 "files": clean_saved,
             })
