@@ -283,20 +283,6 @@
       font-size: 11.5px;
     }
 
-    .toggle-chip-nav {
-      height: 26px;
-      padding: 0 8px;
-      border-radius: 7px;
-      font-size: 11.5px;
-      gap: 4px;
-    }
-
-    .toggle-chip-nav .check-dot {
-      width: 12px;
-      height: 12px;
-      font-size: 9.5px;
-    }
-
     .btn-active-pill {
       background: rgba(58, 128, 255, 0.68);
       border-color: rgba(190, 220, 255, 0.90);
@@ -406,58 +392,52 @@
     .toggle-chip {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      height: 28px;
-      padding: 0 10px;
-      border-radius: 8px;
-      background: rgba(14, 18, 30, 0.44);
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
-      border: 1px solid rgba(255, 255, 255, 0.38);
+      justify-content: center;
+      height: 29px;
+      padding: 0 11px;
+      border-radius: 9px;
+      background: rgba(18, 24, 40, 0.46);
+      backdrop-filter: blur(10px) saturate(140%);
+      -webkit-backdrop-filter: blur(10px) saturate(140%);
+      border: 1.5px solid rgba(255, 255, 255, 0.52);
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
       color: #ffffff;
       font-size: 12px;
-      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
+      font-weight: 500;
+      white-space: nowrap;
+      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.82), 0 0 2px rgba(0, 0, 0, 0.6);
       cursor: pointer;
-      transition: all 0.16s ease;
+      transition: background 0.16s ease, border-color 0.16s ease, transform 0.1s ease;
     }
 
     .toggle-chip:hover {
-      background: rgba(24, 32, 52, 0.58);
-      border-color: rgba(255, 255, 255, 0.62);
+      background: rgba(30, 42, 68, 0.64);
+      border-color: rgba(255, 255, 255, 0.80);
+    }
+
+    .toggle-chip:active {
+      transform: scale(0.98);
     }
 
     .toggle-chip input {
       display: none;
     }
 
-    .toggle-chip .check-dot {
-      width: 13px;
-      height: 13px;
-      border-radius: 4px;
-      border: 1.5px solid rgba(255, 255, 255, 0.58);
-      display: inline-flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 10px;
-      line-height: 1;
-      transition: all 0.16s ease;
-    }
-
     .toggle-chip.checked {
-      background: rgba(58, 128, 255, 0.62);
-      border-color: rgba(185, 215, 255, 0.88);
+      background: rgba(58, 128, 255, 0.68);
+      border-color: rgba(190, 220, 255, 0.90);
       color: #ffffff;
     }
 
-    .toggle-chip.checked .check-dot {
-      background: var(--accent);
-      border-color: var(--accent);
+    .toggle-chip.checked:hover {
+      background: rgba(74, 142, 255, 0.78);
+      border-color: rgba(215, 234, 255, 0.96);
     }
 
-    .toggle-chip.checked .check-dot::after {
-      content: "✓";
-      color: #ffffff;
-      font-weight: 700;
+    .toggle-chip.toggle-chip-nav {
+      height: 26px;
+      padding: 0 9px;
+      font-size: 11.5px;
     }
 
     /* 第 2 行：URL（左）与保存位置（右）并排一行 */
@@ -883,14 +863,12 @@
           <button class="btn btn-icon" id="btn-nav-reload" title="刷新">↻</button>
           <button class="btn btn-nav" id="btn-nav-newsite">百合会新站</button>
           <button class="btn btn-nav" id="btn-nav-forum">百合会论坛</button>
-          <label class="toggle-chip toggle-chip-nav" id="chip-auto-fill" title="勾选后，浏览到可下载的小说目录或论坛帖子时自动替换下方 URL 输入框">
+          <label class="toggle-chip toggle-chip-nav" id="chip-auto-fill" title="点亮后，浏览到可下载的小说目录或论坛帖子时自动替换下方 URL 输入框">
             <input type="checkbox" id="chk-auto-fill" />
-            <span class="check-dot"></span>
             <span>自动识别填充</span>
           </label>
         </div>
         <div class="page-detect-badge" id="page-detect-badge">浏览中：点开小说目录或论坛帖子可识别链接</div>
-        <button class="btn btn-nav" id="btn-close-browser">收起浏览</button>
       </div>
 
       <div class="options-row">
@@ -904,19 +882,16 @@
         </div>
 
         <div class="toggles-group">
-          <label class="toggle-chip" id="chip-skip-toc" title="默认从作者前3篇发言识别目录；如被非目录链接误导漏章可勾选">
+          <label class="toggle-chip" id="chip-skip-toc" title="默认从作者前3篇发言识别目录；如被非目录链接误导漏章可点亮此项">
             <input type="checkbox" id="chk-skip-toc" />
-            <span class="check-dot"></span>
             <span>不识别目录</span>
           </label>
           <label class="toggle-chip" id="chip-txt">
             <input type="checkbox" id="chk-txt" />
-            <span class="check-dot"></span>
             <span>TXT</span>
           </label>
           <label class="toggle-chip" id="chip-epub">
             <input type="checkbox" id="chk-epub" />
-            <span class="check-dot"></span>
             <span>EPUB</span>
           </label>
           <button class="btn btn-sm" id="btn-help">帮助 / 设置</button>
@@ -1298,9 +1273,6 @@
 
       $("btn-toggle-browser").addEventListener("click", async () => {
         await window.pywebview.api.toggle_browser_panel();
-      });
-      $("btn-close-browser").addEventListener("click", async () => {
-        await window.pywebview.api.close_browser_panel();
       });
       $("btn-nav-back").addEventListener("click", async () => {
         await window.pywebview.api.browser_back();
