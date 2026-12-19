@@ -1,3 +1,4 @@
+from difflib import SequenceMatcher
 import re
 from bs4 import Comment, NavigableString, Tag
 
@@ -62,8 +63,8 @@ def normalize_for_title_match(text):
         lambda m: f"第{_cn_num_to_arabic(m.group(1))}{m.group(2)}",
         s,
     )
-    # 去掉空白、标点与常见装饰括号
-    s = re.sub(r"[\s\u3000【】\[\]（）()《》<>「」『』:：、，,。.·—\-_~～!！?？\'\"“”‘’*★☆·•]+", "", s)
+    # 去掉空白、标点与常见装饰括号（含中文省略号 …）
+    s = re.sub(r"[\s\u3000【】\[\]（）()《》<>「」『』:：、，,。.·…—\-_~～!！?？\'\"“”‘’*★☆·•]+", "", s)
     return s
 
 
@@ -248,11 +249,19 @@ def _looks_like_prose_sentence(line):
     return False
 
 
+_CHAP_PREFIX_RE = re.compile(r"^(第\d+[章话节回卷篇幕部])")
+
+
+def _strip_chap_prefix(norm_s):
+    return _CHAP_PREFIX_RE.sub("", norm_s, count=1)
+
+
 def dedupe_chapter_title_and_body(title, body):
     """逐章智能标题去重（TXT 与 EPUB 共用）：
     - 目录标题与正文首行等价 → 去掉正文首行，只留 1 个标题
-    - 正文首行是更完整的标题（如目录写「第一章」，正文首行写「第一章：初遇」）→ 升级为正文首行并去重
+    - 正文首行是更完整的标题（含新站目录被「…」截断、或目录写「第一章」正文写「第一章：初遇」）→ 升级为完整标题并去重
     - 目录标题比正文首行更完整（如目录写「第1话 做好觉悟吧」，正文首行只写「1」或「第1话」）→ 保留目录标题并去掉正文首行短号
+    - 同章号仅差 1-2 字错别字（如「第1章 困在回忆闪帧（上）」vs「第一章 困在记忆闪帧 上」）→ 视为重复标题并去重
     - 正文首行是正常剧情/对话/作者注 → 原样保留
     """
     clean_title = re.sub(r"\s+", " ", (title or "")).strip()
@@ -281,7 +290,7 @@ def dedupe_chapter_title_and_body(title, body):
     if n_toc == n_body and len(first_line) <= 65:
         return clean_title, rest_text
 
-    # 以下包含关系需要避开对话、作者注与陈述句首行
+    # 以下包含/近似关系需要避开对话、作者注与陈述句首行
     if _looks_like_prose_sentence(first_line):
         return clean_title, clean_body
 
@@ -289,12 +298,31 @@ def dedupe_chapter_title_and_body(title, body):
     if len(first_line) <= 50 and len(n_toc) >= 2 and n_body.startswith(n_toc) and len(n_body) > len(n_toc):
         return first_line, rest_text
 
+    # 2b. 新站目录带自动「第X章 」前缀且长标题尾部被「…」截断（如「第0章 序章 断联已久的白色约会…」vs「序章 断联已久的白色约会和未来的已久断联」）
+    toc_tail = _strip_chap_prefix(n_toc)
+    body_tail = _strip_chap_prefix(n_body)
+    if len(first_line) <= 60 and len(toc_tail) >= 4 and (body_tail.startswith(toc_tail) or n_body.startswith(toc_tail)):
+        # 优先采用更完整的正文首行（若目录原本带「第X章」且正文没带，可按需保留正文完整标题）
+        return (first_line if len(n_body) >= len(toc_tail) else clean_title), rest_text
+
     # 3. 目录标题包含正文首行且更完整（如目录「第1话 做好觉悟吧」，正文首行只写「第1话」或「1」）
     if len(first_line) <= 30 and len(n_toc) > len(n_body):
         if n_toc.startswith(n_body) and (len(n_body) >= 2 or first_line.isdigit()):
             return clean_title, rest_text
         if CHAPTER_TITLE_HINT_RE.match(first_line) and n_body in n_toc:
             return clean_title, rest_text
+
+    # 4. 同章号微差异去重（如作者目录写「第1章 困在回忆闪帧（上）」，正文写「第一章 困在记忆闪帧 上」）
+    m_toc = _CHAP_PREFIX_RE.match(n_toc)
+    m_body = _CHAP_PREFIX_RE.match(n_body)
+    if (
+        len(first_line) <= 50
+        and m_toc
+        and m_body
+        and m_toc.group(1) == m_body.group(1)
+        and SequenceMatcher(None, n_toc, n_body).ratio() >= 0.72
+    ):
+        return clean_title, rest_text
 
     return clean_title, clean_body
 
