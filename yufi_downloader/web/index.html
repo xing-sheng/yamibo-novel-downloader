@@ -1393,6 +1393,77 @@
       align-items: center;
     }
 
+    /* 切换账号毛玻璃弹窗 */
+    .account-list {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      max-height: 240px;
+      overflow-y: auto;
+    }
+
+    .account-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 11px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    .account-row.active {
+      background: rgba(91, 227, 140, 0.14);
+      border-color: rgba(91, 227, 140, 0.52);
+    }
+
+    .account-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .account-name {
+      font-size: 13px;
+      font-weight: 600;
+      color: #ffffff;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .account-badge {
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 99px;
+      background: rgba(91, 227, 140, 0.24);
+      color: #d6ffe4;
+      flex-shrink: 0;
+    }
+
+    .account-ops {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .account-empty {
+      padding: 16px 8px;
+      text-align: center;
+      font-size: 12.5px;
+      color: rgba(255, 255, 255, 0.6);
+    }
+
+    .account-hint {
+      margin-top: 10px;
+      font-size: 11.5px;
+      color: rgba(215, 228, 255, 0.68);
+      line-height: 1.5;
+    }
+
     @media (max-width: 640px) {
       .form-stack {
         grid-template-columns: 1fr;
@@ -1551,7 +1622,7 @@
   <div class="modal-backdrop" id="help-modal-backdrop">
     <div class="modal-card help-card">
       <div class="modal-header">
-        <div class="modal-title info">ℹ 帮助与登录设置</div>
+        <div class="modal-title info">ℹ 使用帮助与设置</div>
         <span class="help-version-badge" id="help-version-badge">yufi-4.2</span>
       </div>
       <div class="help-body">
@@ -1581,17 +1652,6 @@
         </div>
 
         <div class="help-section">
-          <div class="help-section-title">论坛账号与登录态管理</div>
-          <div class="maint-row">
-            <div class="maint-info" id="help-login-info">当前状态：<strong>未登录</strong></div>
-            <div class="maint-actions">
-              <button class="btn btn-sm" id="btn-help-login">内置网页登录</button>
-              <button class="btn btn-sm" id="btn-logout">清除登录态</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="help-section">
           <div class="help-section-title">界面背景图</div>
           <div class="maint-row">
             <div class="maint-info" id="help-bg-info">当前背景：<strong>默认内置背景</strong></div>
@@ -1604,6 +1664,26 @@
       </div>
       <div class="modal-footer">
         <button class="btn btn-primary" id="btn-close-help" style="height: 30px;">关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 多账号一键切换弹窗 -->
+  <div class="modal-backdrop" id="account-modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-title info">切换论坛账号</div>
+      </div>
+      <div class="modal-body">
+        <div class="account-list" id="account-list"></div>
+        <div class="account-hint">仅保存各账号的本地 Cookie 登录凭证（不保存明文密码）；登录新账号不会删除已保存的旧账号。</div>
+      </div>
+      <div class="modal-footer" style="justify-content: space-between;">
+        <button class="btn btn-sm" id="btn-account-logout" style="display: none;">退出当前登录</button>
+        <div style="display: flex; gap: 8px; margin-left: auto;">
+          <button class="btn btn-sm" id="btn-account-close">关闭</button>
+          <button class="btn btn-primary" id="btn-account-add" style="height: 30px;">+ 登录新账号</button>
+        </div>
       </div>
     </div>
   </div>
@@ -1660,6 +1740,7 @@
       saveDir: "",
       loggedIn: false,
       loggedUser: "",
+      savedAccounts: [],
       browserOpen: false,
       dockCollapsed: false,
       libraryOpen: false,
@@ -1690,23 +1771,117 @@
     function updateLoginUI() {
       const dot = $("login-dot");
       const text = $("login-status-text");
-      const helpInfo = $("help-login-info");
       if (state.loggedIn) {
         dot.classList.add("online");
         const label = state.loggedUser ? `已登录 (${state.loggedUser})` : "已登录";
         text.textContent = `论坛：${label}`;
-        helpInfo.innerHTML = `当前状态：<strong>${label.replace(/</g, "&lt;")}</strong>`;
         $("btn-builtin-login").textContent = "切换账号";
-        $("btn-help-login").textContent = "切换账号";
-        $("btn-logout").style.display = "inline-flex";
       } else {
         dot.classList.remove("online");
         text.textContent = "论坛：未登录";
-        helpInfo.innerHTML = "当前状态：<strong>未登录</strong>";
-        $("btn-builtin-login").textContent = "内置网页登录";
-        $("btn-help-login").textContent = "内置网页登录";
-        $("btn-logout").style.display = "none";
+        $("btn-builtin-login").textContent = (state.savedAccounts && state.savedAccounts.length > 0) ? "切换账号" : "内置网页登录";
       }
+    }
+
+    function renderAccountModal() {
+      const listEl = $("account-list");
+      listEl.innerHTML = "";
+      const accounts = state.savedAccounts || [];
+      $("btn-account-logout").style.display = state.loggedIn ? "inline-flex" : "none";
+
+      if (!accounts.length) {
+        listEl.innerHTML = '<div class="account-empty">暂无已保存的论坛账号，点击下方「+ 登录新账号」即可登录并自动记住。</div>';
+        return;
+      }
+
+      for (const acc of accounts) {
+        const isCurrent = state.loggedIn && state.loggedUser === acc.username;
+        const row = document.createElement("div");
+        row.className = "account-row" + (isCurrent ? " active" : "");
+
+        const left = document.createElement("div");
+        left.className = "account-left";
+        const dot = document.createElement("span");
+        dot.className = "login-dot" + (isCurrent ? " online" : "");
+        const nameEl = document.createElement("span");
+        nameEl.className = "account-name";
+        nameEl.textContent = acc.username;
+        left.append(dot, nameEl);
+        if (isCurrent) {
+          const badge = document.createElement("span");
+          badge.className = "account-badge";
+          badge.textContent = "当前使用";
+          left.appendChild(badge);
+        }
+
+        const ops = document.createElement("div");
+        ops.className = "account-ops";
+        if (!isCurrent) {
+          const btnSwitch = document.createElement("button");
+          btnSwitch.className = "btn btn-xs";
+          btnSwitch.textContent = "切换";
+          btnSwitch.onclick = async () => {
+            btnSwitch.disabled = true;
+            btnSwitch.textContent = "切换中...";
+            const res = await window.pywebview.api.switch_saved_account(acc.username);
+            if (res && Array.isArray(res.accounts)) {
+              state.savedAccounts = res.accounts;
+            }
+            if (res && res.ok) {
+              closeAccountModal();
+              updateLoginUI();
+            } else {
+              closeAccountModal();
+              updateLoginUI();
+              if (res && res.message) {
+                openModal({ level: "info", title: "提示", message: res.message });
+              }
+            }
+          };
+          ops.appendChild(btnSwitch);
+        }
+
+        const btnRem = document.createElement("button");
+        btnRem.className = "lib-op-btn danger";
+        btnRem.textContent = "移除";
+        btnRem.title = "从已保存账号列表中移除（不会删除网站账号）";
+        btnRem.onclick = async () => {
+          const res = await window.pywebview.api.remove_account(acc.username);
+          if (res && Array.isArray(res.accounts)) {
+            state.savedAccounts = res.accounts;
+          }
+          if (res && typeof res.logged_in === "boolean") {
+            state.loggedIn = res.logged_in;
+            state.loggedUser = res.logged_user || "";
+          }
+          updateLoginUI();
+          renderAccountModal();
+        };
+        ops.appendChild(btnRem);
+
+        row.append(left, ops);
+        listEl.appendChild(row);
+      }
+    }
+
+    async function openAccountModal() {
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.get_saved_accounts) {
+        const res = await window.pywebview.api.get_saved_accounts();
+        if (res) {
+          state.savedAccounts = res.accounts || [];
+          state.loggedIn = Boolean(res.logged_in);
+          state.loggedUser = res.logged_user || "";
+          updateLoginUI();
+        }
+      }
+      renderAccountModal();
+      $("account-modal-backdrop").classList.add("open");
+      syncDockHeight(360);
+    }
+
+    function closeAccountModal() {
+      $("account-modal-backdrop").classList.remove("open");
+      syncDockHeight();
     }
 
     function updateBgUI(isCustom, name, fullPath) {
@@ -2432,7 +2607,13 @@
         case "login_state":
           state.loggedIn = Boolean(ev.logged_in);
           state.loggedUser = ev.username || "";
+          if (state.loggedIn && state.loggedUser && !state.savedAccounts.some((a) => a.username === state.loggedUser)) {
+            state.savedAccounts = [{ username: state.loggedUser, is_active: true }, ...state.savedAccounts];
+          }
           updateLoginUI();
+          if ($("account-modal-backdrop").classList.contains("open")) {
+            renderAccountModal();
+          }
           break;
         case "browser_state":
           updateBrowserPanelUI(Boolean(ev.open), ev.url || "");
@@ -2500,30 +2681,32 @@
         });
       });
 
-      const triggerBuiltinLogin = async () => {
-        $("help-modal-backdrop").classList.remove("open");
-        if (!state.loggedIn) {
+      $("btn-builtin-login").addEventListener("click", async () => {
+        if (!state.loggedIn && (!state.savedAccounts || state.savedAccounts.length === 0)) {
           await window.pywebview.api.open_builtin_login(false);
           return;
         }
-        const who = state.loggedUser ? `「${state.loggedUser}」` : "";
-        openModal({
-          level: "confirm",
-          title: "切换论坛账号",
-          message: `当前已登录账号${who}，确定要退出当前登录态并切换账号吗？`,
-          confirmId: null,
-        });
-        const okBtn = $("modal-footer").querySelector(".btn-primary");
-        if (okBtn) {
-          okBtn.textContent = "确定切换";
-          okBtn.onclick = async () => {
-            closeModal(false);
-            await window.pywebview.api.open_builtin_login(true);
-          };
+        await openAccountModal();
+      });
+
+      $("btn-account-close").addEventListener("click", closeAccountModal);
+      $("account-modal-backdrop").addEventListener("click", (e) => {
+        if (e.target === $("account-modal-backdrop")) closeAccountModal();
+      });
+      $("btn-account-add").addEventListener("click", async () => {
+        closeAccountModal();
+        await window.pywebview.api.open_builtin_login(true);
+      });
+      $("btn-account-logout").addEventListener("click", async () => {
+        const res = await window.pywebview.api.logout_forum();
+        if (res && Array.isArray(res.accounts)) {
+          state.savedAccounts = res.accounts;
         }
-      };
-      $("btn-builtin-login").addEventListener("click", triggerBuiltinLogin);
-      $("btn-help-login").addEventListener("click", triggerBuiltinLogin);
+        state.loggedIn = false;
+        state.loggedUser = "";
+        updateLoginUI();
+        renderAccountModal();
+      });
 
       $("btn-dock-toggle").addEventListener("click", () => toggleDockCollapsed());
       $("btn-top-library").addEventListener("click", () => toggleLibraryPanel(true));
@@ -2680,10 +2863,6 @@
         persistPrefs();
       });
 
-      $("btn-logout").addEventListener("click", async () => {
-        await window.pywebview.api.logout_forum();
-      });
-
       $("btn-pick-bg").addEventListener("click", async () => {
         const res = await window.pywebview.api.select_background_image();
         if (res && res.ok) {
@@ -2805,6 +2984,8 @@
             closePromptModal();
           } else if ($("move-modal-backdrop").classList.contains("open")) {
             closeMoveModal();
+          } else if ($("account-modal-backdrop").classList.contains("open")) {
+            closeAccountModal();
           } else if ($("modal-backdrop").classList.contains("open")) {
             closeModal(false);
           } else if ($("help-modal-backdrop").classList.contains("open")) {
@@ -2839,6 +3020,7 @@
       state.saveDir = data.config.save_dir || "";
       state.loggedIn = Boolean(data.logged_in);
       state.loggedUser = data.logged_user || "";
+      state.savedAccounts = Array.isArray(data.saved_accounts) ? data.saved_accounts : [];
 
       const savedDraftUrl = data.draft_url || (data.config && data.config.draft_url) || "";
       if (savedDraftUrl) {

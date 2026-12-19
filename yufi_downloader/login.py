@@ -3,6 +3,8 @@ import logging
 import os
 import re
 import sys
+import threading
+import time
 from urllib.parse import urljoin
 
 import requests
@@ -38,15 +40,101 @@ class ForumLoginRequiredError(Exception):
     """需要通过内置网页完成登录（例如触发验证码、安全验证或未填写账号密码）。"""
 
 
+_cookie_store_lock = threading.Lock()
+
+
 def get_cookie_file_path():
     app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
     return os.path.join(app_dir, "forum_cookies.json")
 
 
-def create_forum_session():
+def _load_cookie_store_unlocked():
+    path = get_cookie_file_path()
+    default_store = {"version": 2, "active_username": "", "accounts": {}, "pending_cookies": {}}
+    if not os.path.isfile(path):
+        return default_store
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return default_store
+        # 兼容 v2 多账号格式
+        if isinstance(data.get("accounts"), dict):
+            accounts = {}
+            for uname, entry in data["accounts"].items():
+                if not isinstance(entry, dict):
+                    continue
+                cmap = entry.get("cookies")
+                if isinstance(cmap, dict) and has_auth_cookie(cmap):
+                    key = str(entry.get("username") or uname).strip()
+                    if key:
+                        accounts[key] = {
+                            "username": key,
+                            "cookies": dict(cmap),
+                            "updated_at": float(entry.get("updated_at") or 0.0),
+                        }
+            active = str(data.get("active_username") or "").strip()
+            if active and active not in accounts:
+                active = ""
+            pending = data.get("pending_cookies") if isinstance(data.get("pending_cookies"), dict) else {}
+            return {
+                "version": 2,
+                "active_username": active,
+                "accounts": accounts,
+                "pending_cookies": pending,
+            }
+        # 兼容旧版 v1 单账号格式 {"username": "...", "cookies": {...}}
+        old_cookies = data.get("cookies")
+        old_user = str(data.get("username") or "").strip()
+        if isinstance(old_cookies, dict) and has_auth_cookie(old_cookies):
+            if old_user:
+                return {
+                    "version": 2,
+                    "active_username": old_user,
+                    "accounts": {
+                        old_user: {
+                            "username": old_user,
+                            "cookies": dict(old_cookies),
+                            "updated_at": time.time(),
+                        }
+                    },
+                    "pending_cookies": {},
+                }
+            return {
+                "version": 2,
+                "active_username": "",
+                "accounts": {},
+                "pending_cookies": dict(old_cookies),
+            }
+    except (json.JSONDecodeError, OSError) as e:
+        logger.warning(f"读取本地论坛 Cookie 失败：{e}")
+    return default_store
+
+
+def _save_cookie_store_unlocked(store):
+    path = get_cookie_file_path()
+    payload = {
+        "version": 2,
+        "active_username": store.get("active_username") or "",
+        "accounts": store.get("accounts") or {},
+    }
+    if store.get("pending_cookies"):
+        payload["pending_cookies"] = store["pending_cookies"]
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False, indent=2)
+    except OSError as e:
+        logger.warning(f"保存论坛 Cookie 失败：{e}")
+
+
+def create_forum_session(cookie_map_override=None):
     session = requests.Session()
     session.headers.update(DEFAULT_HEADERS)
-    load_saved_cookies(session)
+    if cookie_map_override is not None:
+        for name, value in (cookie_map_override or {}).items():
+            session.cookies.set(name, str(value), domain="bbs.yamibo.com", path="/")
+    else:
+        load_saved_cookies(session)
     return session
 
 
@@ -68,16 +156,20 @@ def has_auth_cookie(cookie_map):
 def save_cookie_dict(cookie_map, username=""):
     if not cookie_map:
         return
-    path = get_cookie_file_path()
-    payload = {
-        "username": username or "",
-        "cookies": dict(cookie_map),
-    }
-    try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-    except OSError as e:
-        logger.warning(f"保存论坛 Cookie 失败：{e}")
+    uname = (username or "").strip()
+    with _cookie_store_lock:
+        store = _load_cookie_store_unlocked()
+        if uname:
+            store["accounts"][uname] = {
+                "username": uname,
+                "cookies": dict(cookie_map),
+                "updated_at": time.time(),
+            }
+            store["active_username"] = uname
+            store["pending_cookies"] = {}
+        else:
+            store["pending_cookies"] = dict(cookie_map)
+        _save_cookie_store_unlocked(store)
 
 
 def save_session_cookies(session, username=""):
@@ -85,42 +177,95 @@ def save_session_cookies(session, username=""):
 
 
 def load_saved_cookies(session):
-    path = get_cookie_file_path()
-    if not os.path.isfile(path):
+    with _cookie_store_lock:
+        store = _load_cookie_store_unlocked()
+        cookie_map = {}
+        if store.get("pending_cookies") and has_auth_cookie(store["pending_cookies"]):
+            cookie_map = dict(store["pending_cookies"])
+        else:
+            active = store.get("active_username") or ""
+            if active and active in store["accounts"]:
+                cookie_map = dict(store["accounts"][active].get("cookies") or {})
+    if cookie_map:
+        for name, value in cookie_map.items():
+            session.cookies.set(name, str(value), domain="bbs.yamibo.com", path="/")
+    return cookie_map
+
+
+def list_saved_accounts():
+    with _cookie_store_lock:
+        store = _load_cookie_store_unlocked()
+        active = store.get("active_username") or ""
+        items = []
+        for uname, entry in store["accounts"].items():
+            items.append({
+                "username": uname,
+                "updated_at": float(entry.get("updated_at") or 0.0),
+                "is_active": uname == active,
+            })
+    items.sort(key=lambda x: (0 if x["is_active"] else 1, -x["updated_at"], x["username"].lower()))
+    return items
+
+
+def get_account_cookies(username):
+    uname = (username or "").strip()
+    if not uname:
         return {}
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        cookie_map = data.get("cookies", {}) if isinstance(data, dict) else {}
-        if isinstance(cookie_map, dict):
-            for name, value in cookie_map.items():
-                session.cookies.set(name, str(value), domain="bbs.yamibo.com", path="/")
-            return cookie_map
-    except (json.JSONDecodeError, OSError) as e:
-        logger.warning(f"读取本地论坛 Cookie 失败：{e}")
-    return {}
+    with _cookie_store_lock:
+        store = _load_cookie_store_unlocked()
+        entry = store["accounts"].get(uname)
+        return dict(entry.get("cookies") or {}) if entry else {}
+
+
+def activate_saved_account(username):
+    uname = (username or "").strip()
+    with _cookie_store_lock:
+        store = _load_cookie_store_unlocked()
+        if uname not in store["accounts"]:
+            return {}
+        store["active_username"] = uname
+        store["accounts"][uname]["updated_at"] = time.time()
+        store["pending_cookies"] = {}
+        _save_cookie_store_unlocked(store)
+        return dict(store["accounts"][uname].get("cookies") or {})
+
+
+def deactivate_current_account():
+    """退出当前登录态，但保留已保存的多账号 Cookie 供下次一键切回。"""
+    with _cookie_store_lock:
+        store = _load_cookie_store_unlocked()
+        store["active_username"] = ""
+        store["pending_cookies"] = {}
+        _save_cookie_store_unlocked(store)
+
+
+def remove_saved_account(username):
+    uname = (username or "").strip()
+    if not uname:
+        return False
+    with _cookie_store_lock:
+        store = _load_cookie_store_unlocked()
+        existed = uname in store["accounts"]
+        if existed:
+            del store["accounts"][uname]
+        if store.get("active_username") == uname:
+            store["active_username"] = ""
+        store["pending_cookies"] = {}
+        _save_cookie_store_unlocked(store)
+        return existed
 
 
 def clear_saved_cookies():
-    path = get_cookie_file_path()
-    if os.path.isfile(path):
-        try:
-            os.remove(path)
-        except OSError as e:
-            logger.warning(f"删除本地论坛 Cookie 失败：{e}")
+    """仅退出当前活跃账号（保留多账号记录；兼容旧调用）。"""
+    deactivate_current_account()
 
 
 def get_saved_cookie_username():
-    path = get_cookie_file_path()
-    if not os.path.isfile(path):
-        return ""
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        if isinstance(data, dict) and has_auth_cookie(data.get("cookies", {})):
-            return str(data.get("username") or "")
-    except Exception:
-        pass
+    with _cookie_store_lock:
+        store = _load_cookie_store_unlocked()
+        active = store.get("active_username") or ""
+        if active and active in store["accounts"]:
+            return active
     return ""
 
 

@@ -36,11 +36,16 @@ from .library import (
 from .login import (
     FORUM_LOGIN_URL,
     ForumLoginRequiredError,
+    activate_saved_account,
     check_forum_session,
     clear_saved_cookies,
     create_forum_session,
+    deactivate_current_account,
+    get_account_cookies,
     get_saved_cookie_username,
     has_auth_cookie,
+    list_saved_accounts,
+    remove_saved_account,
     save_cookie_dict,
 )
 from .new_site import download_new_site_cover, fetch_chapters_concurrently, get_chapter_links
@@ -362,6 +367,7 @@ class AppApi:
             "config": dict(self._config),
             "logged_in": self._logged_in,
             "logged_user": self._logged_user,
+            "saved_accounts": list_saved_accounts(),
             "browser_open": self._browser_panel.is_open if self._browser_panel else False,
             "bg_is_custom": bg_is_custom,
             "bg_path": custom_bg if bg_is_custom else "",
@@ -526,12 +532,89 @@ class AppApi:
             self._browser_panel.reload()
         return {"ok": True}
 
+    def get_saved_accounts(self):
+        return {
+            "accounts": list_saved_accounts(),
+            "logged_in": self._logged_in,
+            "logged_user": self._logged_user,
+        }
+
+    def switch_saved_account(self, username=""):
+        uname = (username or "").strip()
+        if not uname:
+            return {"ok": False, "message": "未指定要切换的账号"}
+        cookie_map = get_account_cookies(uname)
+        if not cookie_map or not has_auth_cookie(cookie_map):
+            remove_saved_account(uname)
+            return {
+                "ok": False,
+                "expired": True,
+                "accounts": list_saved_accounts(),
+                "message": f"账号「{uname}」没有可用的登录凭证，请重新登录。",
+            }
+
+        update_status(f"正在切换到账号：{uname}...")
+        session = create_forum_session(cookie_map_override=cookie_map)
+        ok, verified_user = check_forum_session(session)
+        if not ok:
+            remove_saved_account(uname)
+            if self._logged_user == uname:
+                self._logged_in = False
+                self._logged_user = ""
+                notify_login_state(False, "")
+            update_status(f"账号 {uname} 登录态已失效，请重新登录", "orange")
+            if self._browser_panel:
+                self._browser_panel.clear_forum_cookies_and_open(FORUM_LOGIN_URL)
+            return {
+                "ok": False,
+                "expired": True,
+                "accounts": list_saved_accounts(),
+                "message": f"账号「{uname}」的登录态已过期，已为您打开登录页重新登录。",
+            }
+
+        final_user = verified_user or uname
+        fresh_cookies = activate_saved_account(final_user) or cookie_map
+        self._logged_in = True
+        self._logged_user = final_user
+        if self._browser_panel:
+            self._browser_panel.apply_forum_cookies(fresh_cookies, reload_forum=True)
+        notify_login_state(True, final_user)
+        logger.info(f"已一键切换论坛账号：{final_user}")
+        update_status(f"已切换到账号：{final_user}")
+        return {
+            "ok": True,
+            "username": final_user,
+            "accounts": list_saved_accounts(),
+        }
+
+    def remove_account(self, username=""):
+        uname = (username or "").strip()
+        if not uname:
+            return {"ok": False, "accounts": list_saved_accounts()}
+        was_active = self._logged_in and (self._logged_user == uname)
+        remove_saved_account(uname)
+        if was_active:
+            self._logged_in = False
+            self._logged_user = ""
+            if self._browser_panel:
+                self._browser_panel.clear_forum_cookies(reload_forum=True)
+            notify_login_state(False, "")
+            update_status(f"已移除并退出账号：{uname}")
+        else:
+            update_status(f"已移除账号记录：{uname}")
+        return {
+            "ok": True,
+            "logged_in": self._logged_in,
+            "logged_user": self._logged_user,
+            "accounts": list_saved_accounts(),
+        }
+
     def open_builtin_login(self, force_switch=False):
         if not self._browser_panel:
             return {"ok": False}
         self._pending_task = None
         if force_switch or self._logged_in:
-            clear_saved_cookies()
+            deactivate_current_account()
             self._logged_in = False
             self._logged_user = ""
             notify_login_state(False, "")
@@ -560,14 +643,14 @@ class AppApi:
         return {"ok": True}
 
     def logout_forum(self):
-        clear_saved_cookies()
+        deactivate_current_account()
         self._logged_in = False
         self._logged_user = ""
         if self._browser_panel:
-            self._browser_panel.clear_cookies()
+            self._browser_panel.clear_forum_cookies(reload_forum=True)
         notify_login_state(False, "")
-        update_status("已清除论坛登录态")
-        return {"ok": True}
+        update_status("已退出当前论坛账号")
+        return {"ok": True, "accounts": list_saved_accounts()}
 
     def cancel_download(self):
         with self._lock:

@@ -415,6 +415,134 @@ class EmbeddedBrowserPanel:
 
         self._run_on_ui(_ui_clear_and_open)
 
+    def clear_forum_cookies(self, reload_forum=False):
+        """仅清除 bbs.yamibo.com 的 Cookie（不影响新站与已保存密码）。"""
+        def _ui_clear():
+            from System import Action
+            from System.Collections.Generic import List
+            from System.Threading.Tasks import Task, TaskScheduler
+            from Microsoft.Web.WebView2.Core import CoreWebView2Cookie
+
+            form, ui_wv = self._get_form_and_ui_wv()
+            if form is None or ui_wv is None:
+                return
+            cm = None
+            for t in self._tabs.values():
+                if t["wv"] is not None and t["wv"].CoreWebView2 is not None:
+                    cm = t["wv"].CoreWebView2.CookieManager
+                    break
+            if cm is None and ui_wv.CoreWebView2 is not None:
+                cm = ui_wv.CoreWebView2.CookieManager
+            if cm is None:
+                return
+            try:
+                scheduler = TaskScheduler.FromCurrentSynchronizationContext()
+
+                def _on_got(task):
+                    try:
+                        for c in task.Result:
+                            cm.DeleteCookie(c)
+                    except Exception:
+                        pass
+                    if reload_forum:
+                        ftab = self._tabs.get("forum")
+                        if ftab and ftab["ready"] and ftab["wv"] is not None and ftab["wv"].CoreWebView2 is not None:
+                            ftab["wv"].CoreWebView2.Reload()
+
+                cm.GetCookiesAsync("https://bbs.yamibo.com").ContinueWith(
+                    Action[Task[List[CoreWebView2Cookie]]](_on_got),
+                    scheduler,
+                )
+            except Exception as e:
+                logger.debug(f"清除论坛 Cookie 跳过：{e}")
+
+        self._run_on_ui(_ui_clear)
+
+    def apply_forum_cookies(self, cookie_map, reload_forum=True):
+        """将目标账号的 Cookie 注入 WebView2（清旧写新），使内置网页同步切换账号。"""
+        if not cookie_map:
+            return
+
+        def _ui_apply():
+            import System.Windows.Forms as WinForms
+            from System import Action
+            from System.Collections.Generic import List
+            from System.Threading.Tasks import Task, TaskScheduler
+            from Microsoft.Web.WebView2.Core import CoreWebView2Cookie
+
+            form, ui_wv = self._get_form_and_ui_wv()
+            if form is None or ui_wv is None:
+                return
+
+            cm = None
+            for t in self._tabs.values():
+                if t["wv"] is not None and t["wv"].CoreWebView2 is not None:
+                    cm = t["wv"].CoreWebView2.CookieManager
+                    break
+            if cm is None and ui_wv.CoreWebView2 is not None:
+                cm = ui_wv.CoreWebView2.CookieManager
+            if cm is None:
+                return
+
+            def _inject_and_reload():
+                for name, val in cookie_map.items():
+                    try:
+                        ck = cm.CreateCookie(str(name), str(val), "bbs.yamibo.com", "/")
+                        cm.AddOrUpdateCookie(ck)
+                    except Exception as e:
+                        logger.debug(f"写入 Cookie {name} 跳过：{e}")
+                if reload_forum:
+                    ftab = self._tabs.get("forum")
+                    if ftab and ftab["ready"] and ftab["wv"] is not None and ftab["wv"].CoreWebView2 is not None:
+                        cur = (ftab.get("url") or "").lower()
+                        if "action=login" in cur:
+                            ftab["wv"].CoreWebView2.Navigate(FORUM_HOME_URL)
+                        else:
+                            ftab["wv"].CoreWebView2.Reload()
+
+            try:
+                scheduler = TaskScheduler.FromCurrentSynchronizationContext()
+
+                def _on_got(task):
+                    try:
+                        for c in task.Result:
+                            cm.DeleteCookie(c)
+                    except Exception:
+                        pass
+                    if self._pending_nav_timer is not None:
+                        try:
+                            self._pending_nav_timer.Stop()
+                            self._pending_nav_timer.Dispose()
+                        except Exception:
+                            pass
+                        self._pending_nav_timer = None
+                    timer = WinForms.Timer()
+                    timer.Interval = 120
+
+                    def _on_tick(s, e):
+                        try:
+                            timer.Stop()
+                            timer.Dispose()
+                        except Exception:
+                            pass
+                        if self._pending_nav_timer is timer:
+                            self._pending_nav_timer = None
+                        _inject_and_reload()
+
+                    timer.Tick += _on_tick
+                    self._pending_nav_timer = timer
+                    timer.Start()
+
+                cm.GetCookiesAsync("https://bbs.yamibo.com").ContinueWith(
+                    Action[Task[List[CoreWebView2Cookie]]](_on_got),
+                    scheduler,
+                )
+            except Exception as e:
+                logger.debug(f"注入论坛 Cookie 异常：{e}")
+                _inject_and_reload()
+
+        self._run_on_ui(_ui_apply)
+
     def close(self):
         def _ui_close():
             import System.Drawing as Drawing
