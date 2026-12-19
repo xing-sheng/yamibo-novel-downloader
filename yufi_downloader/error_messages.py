@@ -107,9 +107,23 @@ def format_user_error(err, *, log_path="", stage="download"):
             ),
         )
 
-    if isinstance(err, requests.exceptions.HTTPError):
+    if isinstance(err, requests.exceptions.HTTPError) or "405" in raw or "429" in raw or "频率限制" in raw:
         code_match = re.search(r"\b(\d{3})\b", raw)
         status_code = code_match.group(1) if code_match else ""
+        if status_code in ("405", "429") or "频率限制" in raw:
+            return (
+                f"触发访问频率限制{f' (HTTP {status_code})' if status_code else ''}",
+                "触发新站限流，请等待几分钟后重试",
+                _build_dialog(
+                    "短时间内请求较多触发了百合会新站的临时防刷限流，程序已自动停止请求以防延长冷却。",
+                    [
+                        "请等待 2～5 分钟后再重新下载或点击书库「更新」。",
+                        "若连续下载多本长篇新站小说，建议每本之间稍停片刻。",
+                    ],
+                    detail=detail,
+                    log_paths=[log_path],
+                ),
+            )
         return (
             f"服务器返回异常{f' ({status_code})' if status_code else ''}",
             f"页面访问失败 (HTTP {status_code})" if status_code else "页面访问失败",
@@ -132,7 +146,7 @@ def format_user_error(err, *, log_path="", stage="download"):
             _build_dialog(
                 "程序识别到了帖子中的链接作为目录，但未能从中提取出有效章节正文（可能是非目录跳转链接干扰）。",
                 [
-                    "勾选界面上的「不识别目录」，然后重新点击「开始下载」（将直接按作者全部发言抓取）。",
+                    "将界面上的「按目录 / 全楼层」切换为「全楼层」，然后重新点击「开始下载」（将直接按作者全部发言抓取）。",
                 ],
                 log_paths=[log_path],
             ),

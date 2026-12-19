@@ -17,6 +17,86 @@ TAB_DEFAULTS = {
     "new_site": NEW_SITE_HOME_URL,
 }
 
+# 注入到内置浏览标签页的滚动位置记忆脚本：
+# 解决新站（Cache-Control: no-store 禁用 BFCache）点进小说后按回退键回到页面顶部的问题。
+_SCROLL_RESTORE_JS = r"""
+(function () {
+  if (window.__yufiScrollRestoreInstalled) return;
+  window.__yufiScrollRestoreInstalled = true;
+
+  var KEY_PREFIX = "__yufi_scroll_v1:";
+  function curKey() {
+    return KEY_PREFIX + location.href;
+  }
+  function getScrollY() {
+    return Math.round(window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0);
+  }
+  function saveScroll() {
+    try {
+      sessionStorage.setItem(curKey(), String(getScrollY()));
+    } catch (e) {}
+  }
+
+  var saveTimer = null;
+  window.addEventListener("scroll", function () {
+    if (saveTimer) clearTimeout(saveTimer);
+    saveTimer = setTimeout(saveScroll, 90);
+  }, { passive: true });
+
+  document.addEventListener("click", function (ev) {
+    var el = ev.target && ev.target.closest ? ev.target.closest("a") : null;
+    if (el && el.href) saveScroll();
+  }, true);
+
+  window.addEventListener("pagehide", saveScroll);
+  window.addEventListener("beforeunload", saveScroll);
+
+  function isBackForward() {
+    try {
+      var entries = performance.getEntriesByType && performance.getEntriesByType("navigation");
+      if (entries && entries.length > 0 && entries[0].type === "back_forward") return true;
+      if (performance.navigation && performance.navigation.type === 2) return true;
+    } catch (e) {}
+    return false;
+  }
+
+  function tryRestoreOnBack() {
+    if (!isBackForward()) return;
+    var raw = null;
+    try {
+      raw = sessionStorage.getItem(curKey());
+    } catch (e) {}
+    var targetY = parseInt(raw || "0", 10);
+    if (!targetY || targetY <= 0) return;
+
+    try {
+      if ("scrollRestoration" in history) history.scrollRestoration = "manual";
+    } catch (e) {}
+
+    var cancelled = false;
+    var stop = function () { cancelled = true; };
+    window.addEventListener("wheel", stop, { passive: true, once: true });
+    window.addEventListener("touchstart", stop, { passive: true, once: true });
+    window.addEventListener("mousedown", stop, { passive: true, once: true });
+    window.addEventListener("keydown", stop, { passive: true, once: true });
+
+    var apply = function () {
+      if (cancelled) return;
+      window.scrollTo(0, targetY);
+    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", apply, { once: true });
+    } else {
+      apply();
+    }
+    window.addEventListener("load", apply, { once: true });
+    [60, 180, 420].forEach(function (ms) { setTimeout(apply, ms); });
+  }
+
+  tryRestoreOnBack();
+})();
+"""
+
 
 def classify_site_tab(url):
     try:
@@ -191,6 +271,11 @@ class EmbeddedBrowserPanel:
             except Exception as e:
                 logger.debug(f"启用 WebView2 密码自动填充失败：{e}")
 
+            try:
+                core.AddScriptToExecuteOnDocumentCreatedAsync(_SCROLL_RESTORE_JS)
+            except Exception as e:
+                logger.debug(f"注入回退滚动位置记忆脚本失败：{e}")
+
             def _on_new_window(s, e):
                 try:
                     e.Handled = True
@@ -212,6 +297,10 @@ class EmbeddedBrowserPanel:
                 try:
                     cur = str(s.Source or "")
                     _tab["url"] = cur
+                    try:
+                        s.ExecuteScriptAsync(_SCROLL_RESTORE_JS)
+                    except Exception:
+                        pass
                     if self._active_tab == _tab_key and self._on_url_change:
                         threading.Thread(target=self._on_url_change, args=(cur,), daemon=True).start()
                     if "yamibo.com" in cur:

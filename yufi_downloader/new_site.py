@@ -4,8 +4,8 @@ import os
 import random
 import re
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from time import sleep
 from urllib.parse import urljoin
 
 import requests
@@ -19,6 +19,76 @@ logger = logging.getLogger(__name__)
 NEW_SITE_BASE_URL = "https://www.yamibo.com"
 
 _thread_local = threading.local()
+
+
+class NewSiteRateLimitedError(Exception):
+    """新站返回 HTTP 405/429 触发防刷限流时抛出，避免继续高频请求延长冷却。"""
+
+
+class _GlobalRateLimiter:
+    """跨线程全局平滑限速器 + 405/429 自适应冷却熔断器。"""
+
+    def __init__(self, min_interval=0.55, max_interval=0.80, max_rate_limit_hits=4):
+        self._lock = threading.Lock()
+        self._min_interval = float(min_interval)
+        self._max_interval = float(max_interval)
+        self._next_allowed = 0.0
+        self._rate_limit_hits = 0
+        self._max_rate_limit_hits = int(max_rate_limit_hits)
+        self._tripped = False
+
+    @property
+    def tripped(self):
+        with self._lock:
+            return self._tripped
+
+    def wait(self, cancel_event=None):
+        while True:
+            check_cancelled(cancel_event)
+            with self._lock:
+                if self._tripped:
+                    raise NewSiteRateLimitedError(
+                        "新站触发了访问频率限制（HTTP 405/429），已自动停止请求以防延长冷却。"
+                    )
+                now = time.monotonic()
+                if now >= self._next_allowed:
+                    gap = random.uniform(self._min_interval, self._max_interval)
+                    self._next_allowed = now + gap
+                    return
+                wait_s = self._next_allowed - now
+            time.sleep(min(0.2, max(0.02, wait_s)))
+
+    def on_success(self):
+        with self._lock:
+            if self._rate_limit_hits > 0:
+                self._rate_limit_hits = max(0, self._rate_limit_hits - 1)
+
+    def on_rate_limited(self, status_code=405):
+        """记录一次 405/429，立刻让全部线程暂停冷却并拉长间隔；连续触发则熔断中止。"""
+        with self._lock:
+            self._rate_limit_hits += 1
+            hits = self._rate_limit_hits
+            if hits >= self._max_rate_limit_hits:
+                self._tripped = True
+                return True, 0.0
+            # 自适应放慢节奏，并让全部线程立刻冷却
+            self._min_interval = min(2.0, self._min_interval * 1.45)
+            self._max_interval = min(2.8, self._max_interval * 1.45)
+            cooldown = 8.0 if hits == 1 else (16.0 if hits == 2 else 25.0)
+            target = time.monotonic() + cooldown
+            if target > self._next_allowed:
+                self._next_allowed = target
+            return False, cooldown
+
+
+def _interruptible_sleep(seconds, cancel_event=None):
+    end = time.monotonic() + max(0.0, float(seconds))
+    while True:
+        check_cancelled(cancel_event)
+        rem = end - time.monotonic()
+        if rem <= 0:
+            break
+        time.sleep(min(0.2, rem))
 
 
 def get_new_site_headers(referer=None):
@@ -82,6 +152,10 @@ def get_novel_index_info(url):
     session = _get_thread_session()
     response = session.get(url, headers=get_new_site_headers(), timeout=15)
     logger.info(f"新站目录页状态码：{response.status_code}")
+    if response.status_code in (405, 429):
+        raise NewSiteRateLimitedError(
+            f"新站目录页返回 HTTP {response.status_code}（触发访问频率限制），请等待 2～5 分钟后再试。"
+        )
     response.raise_for_status()
     soup = BeautifulSoup(response.text, "html.parser")
 
@@ -156,22 +230,53 @@ def download_new_site_cover(url, save_dir, book_title):
         return None
 
 
-def fetch_chapter_content(chapter, chapter_idx, total_chapters, retries=3, cancel_event=None):
+def fetch_chapter_content(
+    chapter,
+    chapter_idx,
+    total_chapters,
+    retries=3,
+    cancel_event=None,
+    rate_limiter=None,
+):
     chapter_title = chapter.get("title") or f"章节{chapter_idx}"
     url = chapter["url"]
-    backoff_delays = (0.8, 1.8)
+    backoff_delays = (1.2, 2.5)
 
     for attempt in range(1, retries + 1):
         check_cancelled(cancel_event)
+        if rate_limiter is not None:
+            rate_limiter.wait(cancel_event=cancel_event)
+        else:
+            _interruptible_sleep(random.uniform(0.45, 0.75), cancel_event=cancel_event)
+        check_cancelled(cancel_event)
+
         try:
-            sleep(random.uniform(0.15, 0.5))
-            check_cancelled(cancel_event)
             session = _get_thread_session()
             req_headers = get_new_site_headers(referer="https://www.yamibo.com/")
             if attempt > 1:
                 req_headers["Connection"] = "close"
             response = session.get(url, headers=req_headers, timeout=(10, 20))
+            if response.status_code in (405, 429):
+                logger.warning(
+                    f"新站触发限流 HTTP {response.status_code}：{chapter_idx}/{total_chapters} {chapter_title} 第{attempt}/{retries}次"
+                )
+                if rate_limiter is not None:
+                    tripped, cooldown = rate_limiter.on_rate_limited(response.status_code)
+                    if tripped:
+                        raise NewSiteRateLimitedError(
+                            f"新站连续返回 HTTP {response.status_code}（触发访问频率限制），已自动停止请求以防延长冷却。"
+                        )
+                    update_status(f"新站触发限流，暂停 {int(cooldown)} 秒后降速继续...", "orange")
+                    _interruptible_sleep(cooldown, cancel_event=cancel_event)
+                    continue
+                raise NewSiteRateLimitedError(
+                    f"新站返回 HTTP {response.status_code}（触发访问频率限制），请稍后再试。"
+                )
+
             response.raise_for_status()
+            if rate_limiter is not None:
+                rate_limiter.on_success()
+
             soup = BeautifulSoup(response.text, "html.parser")
 
             book_title = ""
@@ -195,29 +300,44 @@ def fetch_chapter_content(chapter, chapter_idx, total_chapters, retries=3, cance
                 "body": final_body,
                 "images": [],
             }
-        except DownloadCancelledError:
+        except (DownloadCancelledError, NewSiteRateLimitedError):
             raise
         except Exception as e:
             logger.warning(f"新站章节下载失败：{chapter_idx}/{total_chapters} {chapter_title} 第{attempt}/{retries}次 err={e}")
             if attempt >= retries:
                 return None
             delay = backoff_delays[min(attempt - 1, len(backoff_delays) - 1)]
-            sleep(delay)
+            _interruptible_sleep(delay, cancel_event=cancel_event)
 
     return None
 
 
-def fetch_chapters_concurrently(chapters, max_workers=4, cancel_event=None):
-    """并发抓取新站章节，返回 (成功章节列表, 失败章节列表)，不再静默丢章。"""
+def fetch_chapters_concurrently(chapters, max_workers=2, cancel_event=None):
+    """全局限速并发抓取新站章节，防 405/429 熔断保护，返回 (成功章节列表, 失败章节列表)。"""
     results = []
     failed = []
     total = len(chapters)
     completed = 0
-    update_status(f"当前进度 0/{total}")
+    # 超过 50 章的长篇略微放慢节奏（约 1.3~1.6 req/s），短篇保持约 1.6~2.0 req/s
+    if total > 50:
+        limiter = _GlobalRateLimiter(min_interval=0.60, max_interval=0.88, max_rate_limit_hits=4)
+    else:
+        limiter = _GlobalRateLimiter(min_interval=0.45, max_interval=0.68, max_rate_limit_hits=4)
 
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+    update_status(f"当前进度 0/{total}")
+    rate_limit_err = None
+
+    with ThreadPoolExecutor(max_workers=max(1, int(max_workers or 2))) as executor:
         future_map = {
-            executor.submit(fetch_chapter_content, chapter, idx + 1, total, 3, cancel_event): (idx, chapter)
+            executor.submit(
+                fetch_chapter_content,
+                chapter,
+                idx + 1,
+                total,
+                3,
+                cancel_event,
+                limiter,
+            ): (idx, chapter)
             for idx, chapter in enumerate(chapters)
         }
 
@@ -227,9 +347,20 @@ def fetch_chapters_concurrently(chapters, max_workers=4, cancel_event=None):
                     pending.cancel()
                 raise DownloadCancelledError("用户取消了下载")
             idx, chapter = future_map[future]
+            try:
+                result = future.result()
+            except NewSiteRateLimitedError as rl_err:
+                rate_limit_err = rl_err
+                for pending in future_map:
+                    pending.cancel()
+                break
+            except DownloadCancelledError:
+                for pending in future_map:
+                    pending.cancel()
+                raise
+
             completed += 1
             update_status(f"当前进度 {completed}/{total}")
-            result = future.result()
             if result:
                 results.append(result)
             else:
@@ -238,6 +369,9 @@ def fetch_chapters_concurrently(chapters, max_workers=4, cancel_event=None):
                     "title": chapter.get("title") or f"章节{idx + 1}",
                     "url": chapter.get("url", ""),
                 })
+
+    if rate_limit_err is not None:
+        raise rate_limit_err
 
     results.sort(key=lambda item: item["index"])
     failed.sort(key=lambda item: item["index"])
