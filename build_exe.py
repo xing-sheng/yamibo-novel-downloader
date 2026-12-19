@@ -12,6 +12,7 @@ APP_NAME = APP_DISPLAY_NAME
 PACKAGE_NAME = "yufi_downloader"
 ENTRY_SCRIPT = Path(PACKAGE_NAME) / "start.py"
 RESOURCE_DIR = Path(PACKAGE_NAME) / "resources"
+ICON_FILE = RESOURCE_DIR / "app.ico"
 WEB_DIR = Path(PACKAGE_NAME) / "web"
 
 ONE_FILE = True
@@ -38,6 +39,10 @@ def build_command(root):
         cmd.append("--windowed")
 
     cmd += ["--name", APP_NAME]
+
+    icon_path = root / ICON_FILE
+    if icon_path.exists():
+        cmd += ["--icon", str(icon_path)]
 
     # Collect pywebview WebView2 runtime bindings for Windows standalone exe
     cmd += [

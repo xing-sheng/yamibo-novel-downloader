@@ -77,6 +77,18 @@ def load_background_data_uri():
         return ""
 
 
+def get_app_icon_path():
+    candidates = [
+        resource_path(os.path.join("yufi_downloader", "resources", "app.ico")),
+        resource_path(os.path.join("resources", "app.ico")),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "resources", "app.ico"),
+    ]
+    for path in candidates:
+        if os.path.isfile(path):
+            return path
+    return None
+
+
 def load_ui_html():
     candidates = [
         resource_path(os.path.join("yufi_downloader", "web", "index.html")),
@@ -346,9 +358,15 @@ class AppApi:
 
 def main():
     init_logger()
+    if os.name == "nt":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("yufi.yamibo.downloader")
+        except Exception:
+            pass
     config = load_config()
     api = AppApi(config)
     html_content = load_ui_html()
+    icon_path = get_app_icon_path()
     app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
     storage_dir = os.path.join(app_dir, ".webview_data")
 
@@ -419,6 +437,7 @@ def main():
         gui="edgechromium" if os.name == "nt" else None,
         private_mode=False,
         storage_path=storage_dir,
+        icon=icon_path,
     )
 
 
