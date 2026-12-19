@@ -7,11 +7,11 @@
   <style>
     :root {
       --glass-bg: rgba(16, 20, 32, 0.08);
-      --glass-bg-strong: rgba(16, 20, 32, 0.24);
-      --glass-input: rgba(255, 255, 255, 0.04);
-      --glass-input-focus: rgba(255, 255, 255, 0.11);
-      --glass-border: rgba(255, 255, 255, 0.18);
-      --glass-border-hover: rgba(255, 255, 255, 0.42);
+      --glass-bg-strong: rgba(16, 20, 32, 0.48);
+      --glass-input: rgba(14, 18, 30, 0.42);
+      --glass-input-focus: rgba(14, 18, 30, 0.60);
+      --glass-border: rgba(255, 255, 255, 0.34);
+      --glass-border-hover: rgba(255, 255, 255, 0.62);
       --accent: #4c8dff;
       --accent-hover: #6aa1ff;
       --accent-glow: rgba(76, 141, 255, 0.45);
@@ -102,13 +102,13 @@
       height: 29px;
       padding: 0 11px;
       border-radius: 9px;
-      background: var(--glass-bg);
-      backdrop-filter: blur(2px) saturate(110%);
-      -webkit-backdrop-filter: blur(2px) saturate(110%);
-      border: 1px solid var(--glass-border);
+      background: rgba(14, 18, 30, 0.44);
+      backdrop-filter: blur(6px) saturate(125%);
+      -webkit-backdrop-filter: blur(6px) saturate(125%);
+      border: 1px solid rgba(255, 255, 255, 0.34);
       font-size: 12px;
-      color: var(--text-sub);
-      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.65);
+      color: #ffffff;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
       max-width: min(460px, 65vw);
       overflow: hidden;
       text-overflow: ellipsis;
@@ -221,7 +221,7 @@
       background: var(--glass-bg);
       backdrop-filter: blur(2px) saturate(110%);
       -webkit-backdrop-filter: blur(2px) saturate(110%);
-      border: 1px solid var(--glass-border);
+      border: 1px solid rgba(255, 255, 255, 0.24);
       box-shadow: 0 4px 16px rgba(0, 0, 0, 0.10);
       display: flex;
       flex-direction: column;
@@ -241,8 +241,10 @@
       display: inline-flex;
       padding: 2px;
       border-radius: 9px;
-      background: rgba(0, 0, 0, 0.07);
-      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(14, 18, 30, 0.44);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.38);
     }
 
     .seg-btn {
@@ -279,18 +281,20 @@
       height: 28px;
       padding: 0 10px;
       border-radius: 8px;
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid rgba(255, 255, 255, 0.18);
-      color: var(--text-sub);
+      background: rgba(14, 18, 30, 0.44);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.38);
+      color: #ffffff;
       font-size: 12px;
-      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
       cursor: pointer;
       transition: all 0.16s ease;
     }
 
     .toggle-chip:hover {
-      background: rgba(255, 255, 255, 0.16);
-      border-color: rgba(255, 255, 255, 0.36);
+      background: rgba(24, 32, 52, 0.58);
+      border-color: rgba(255, 255, 255, 0.62);
     }
 
     .toggle-chip input {
@@ -311,8 +315,8 @@
     }
 
     .toggle-chip.checked {
-      background: rgba(76, 141, 255, 0.34);
-      border-color: rgba(138, 186, 255, 0.72);
+      background: rgba(58, 128, 255, 0.62);
+      border-color: rgba(185, 215, 255, 0.88);
       color: #ffffff;
     }
 
@@ -342,12 +346,19 @@
     }
 
     .field-label {
-      width: 44px;
+      width: 52px;
+      height: 28px;
       flex-shrink: 0;
-      text-align: right;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 7px;
+      background: rgba(14, 18, 30, 0.44);
+      border: 1px solid rgba(255, 255, 255, 0.28);
       font-size: 12px;
-      color: var(--text-sub);
-      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.65);
+      font-weight: 500;
+      color: #ffffff;
+      text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
     }
 
     .glass-input-wrap {
@@ -365,17 +376,19 @@
       border-radius: 9px;
       border: 1px solid var(--glass-border);
       background: var(--glass-input);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
       color: #ffffff;
       font-family: inherit;
       font-size: 12.5px;
       outline: none;
       user-select: text;
-      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.65);
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
       transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
     }
 
     .glass-input::placeholder {
-      color: rgba(255, 255, 255, 0.56);
+      color: rgba(255, 255, 255, 0.72);
     }
 
     .glass-input:focus {
@@ -415,13 +428,15 @@
       height: 32px;
       padding: 0 10px;
       border-radius: 9px;
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid var(--glass-border);
+      background: rgba(14, 18, 30, 0.42);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
       display: flex;
       align-items: center;
       font-size: 12px;
-      color: var(--text-sub);
-      text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85), 0 0 2px rgba(0, 0, 0, 0.65);
+      color: #ffffff;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.65);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
@@ -430,8 +445,8 @@
     }
 
     .path-display:hover {
-      background: rgba(255, 255, 255, 0.14);
-      border-color: rgba(255, 255, 255, 0.34);
+      background: rgba(14, 18, 30, 0.58);
+      border-color: var(--glass-border-hover);
     }
 
     .path-display.empty {
@@ -452,8 +467,10 @@
       height: 34px;
       padding: 0 12px;
       border-radius: 9px;
-      background: rgba(0, 0, 0, 0.07);
-      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(14, 18, 30, 0.44);
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      border: 1px solid rgba(255, 255, 255, 0.32);
       display: flex;
       align-items: center;
       gap: 8px;
