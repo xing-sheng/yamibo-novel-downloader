@@ -397,26 +397,26 @@ class AppApi:
             return {"ok": False}
 
     # === 内置分屏浏览器控制 API ===
-    def restore_browser_if_needed(self):
+    def restore_browser_if_needed(self, dock_phys_h=0):
         if self._browser_restored or not self._browser_panel:
             return {"restored": False}
         self._browser_restored = True
         if self._config.get("browser_was_open"):
             target = self._get_saved_browser_url()
-            self._browser_panel.open(target)
+            self._browser_panel.open(target, dock_phys_h=dock_phys_h or None)
             return {"restored": True, "url": target}
         return {"restored": False}
 
-    def toggle_browser_panel(self, url=""):
+    def toggle_browser_panel(self, dock_phys_h=0):
         if not self._browser_panel:
             return {"open": False}
         if self._browser_panel.is_open:
             self._browser_panel.close()
             return {"open": False}
         if self._browser_panel.current_url:
-            self._browser_panel.open()
+            self._browser_panel.open(dock_phys_h=dock_phys_h or None)
         else:
-            self._browser_panel.open(self._get_saved_browser_url())
+            self._browser_panel.open(self._get_saved_browser_url(), dock_phys_h=dock_phys_h or None)
         return {"open": True}
 
     def close_browser_panel(self):

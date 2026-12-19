@@ -837,7 +837,25 @@
       gap: 8px;
     }
 
-    /* 右上角悬浮「书库」按钮 */
+    /* 页面顶部左右对称悬浮入口：「打开百合会」（左上）与「书库」（右上） */
+    .top-browser-btn {
+      position: fixed;
+      top: 12px;
+      left: 14px;
+      z-index: 15;
+      height: 30px;
+      padding: 0 12px;
+    }
+
+    .top-browser-btn:hover:not(:disabled) {
+      background: rgba(242, 132, 34, 0.78);
+      border-color: rgba(255, 224, 178, 0.94);
+    }
+
+    .top-browser-btn.hidden {
+      display: none;
+    }
+
     .top-library-btn {
       position: fixed;
       top: 12px;
@@ -1381,7 +1399,8 @@
   <div id="bg-layer"></div>
   <div id="bg-scrim"></div>
 
-  <!-- 页面右上角悬浮「书库」入口 -->
+  <!-- 页面顶部左右对称悬浮入口：左上「打开百合会」 + 右上「书库」 -->
+  <button class="btn btn-sm top-browser-btn" id="btn-top-browser" title="在窗口上方展开百合会网页，一边找小说一边下载">打开百合会</button>
   <button class="btn btn-sm top-library-btn" id="btn-top-library" title="打开本地下载书库（管理真实文件夹、移动与更新小说）">书库</button>
 
   <!-- 右下角小角标：收起 / 展开下方下载器菜单 -->
@@ -1445,9 +1464,10 @@
     </div>
 
     <div class="glass-dock" id="glass-dock">
-      <!-- 分屏浏览器导航条（仅在展开内置浏览器时出现） -->
+      <!-- 分屏浏览器导航条（左：橘色收起百合会，右：书库，左右对称） -->
       <div class="browser-toolbar" id="browser-toolbar">
         <div class="browser-nav-group">
+          <button class="btn btn-nav btn-active-orange" id="btn-nav-close-browser" title="收起上方百合会浏览页面">✕ 收起百合会</button>
           <button class="btn btn-icon" id="btn-nav-back" title="后退">←</button>
           <button class="btn btn-icon" id="btn-nav-fwd" title="前进">→</button>
           <button class="btn btn-icon" id="btn-nav-reload" title="刷新">↻</button>
@@ -1469,7 +1489,6 @@
             <span id="login-status-text">论坛：未登录</span>
           </div>
           <button class="btn btn-sm" id="btn-builtin-login">内置网页登录</button>
-          <button class="btn btn-sm" id="btn-toggle-browser" title="在窗口上方展开百合会网页，一边找小说一边下载">打开百合会</button>
         </div>
 
         <div class="toggles-group">
@@ -1871,12 +1890,24 @@
       $("btn-nav-newsite").classList.toggle("btn-active-pill", isNewSite);
     }
 
-    function updateTopLibraryVisibility() {
-      const btn = $("btn-top-library");
-      if (!btn) return;
-      // 书库展开时面板自身右上角已有「收起」；内置浏览展开时由导航条右侧「书库」承接入口
+    function updateTopFloatingButtons() {
+      const libBtn = $("btn-top-library");
+      const browserBtn = $("btn-top-browser");
       const hideFloat = state.libraryOpen || state.browserOpen;
-      btn.classList.toggle("hidden", hideFloat);
+      if (libBtn) libBtn.classList.toggle("hidden", hideFloat);
+      if (browserBtn) browserBtn.classList.toggle("hidden", hideFloat);
+    }
+
+    function measureExpectedBrowserDockPhysH() {
+      const tb = $("browser-toolbar");
+      const wasOpen = tb.classList.contains("open");
+      if (!wasOpen) tb.classList.add("open");
+      const dockH = $("glass-dock").getBoundingClientRect().height || 184;
+      const drawerH = (state.logOpen && !state.dockCollapsed) ? ($("log-drawer").getBoundingClientRect().height + 8) : 0;
+      const dpr = window.devicePixelRatio || 1;
+      const phys = Math.ceil((dockH + drawerH + 28) * dpr);
+      if (!wasOpen) tb.classList.remove("open");
+      return phys;
     }
 
     function updateBrowserPanelUI(isOpen, url) {
@@ -1886,9 +1917,7 @@
         $("library-panel").classList.remove("open");
       }
       $("browser-toolbar").classList.toggle("open", state.browserOpen && !state.libraryOpen);
-      $("btn-toggle-browser").classList.toggle("btn-active-orange", state.browserOpen && !state.libraryOpen);
-      $("btn-toggle-browser").textContent = (state.browserOpen && !state.libraryOpen) ? "收起百合会" : "打开百合会";
-      updateTopLibraryVisibility();
+      updateTopFloatingButtons();
       if (url) {
         updateActiveSiteNav(url);
       }
@@ -2324,9 +2353,7 @@
       state.libraryOpen = next;
       $("library-panel").classList.toggle("open", state.libraryOpen);
       $("browser-toolbar").classList.toggle("open", state.browserOpen && !state.libraryOpen);
-      $("btn-toggle-browser").classList.toggle("btn-active-orange", state.browserOpen && !state.libraryOpen);
-      $("btn-toggle-browser").textContent = (state.browserOpen && !state.libraryOpen) ? "收起百合会" : "打开百合会";
-      updateTopLibraryVisibility();
+      updateTopFloatingButtons();
 
       if (window.pywebview && window.pywebview.api) {
         if (state.libraryOpen) {
@@ -2540,16 +2567,19 @@
         }
       });
 
-      $("btn-toggle-browser").addEventListener("click", async () => {
-        if (state.libraryOpen) {
-          if (state.browserOpen) {
-            // 浏览器原本是展开并被书库临时挂起的，直接收起书库恢复浏览器
-            await toggleLibraryPanel(false, false);
-            return;
-          }
-          await toggleLibraryPanel(false, true);
+      $("btn-top-browser").addEventListener("click", async () => {
+        if (state.dockCollapsed) {
+          toggleDockCollapsed(false);
         }
-        await window.pywebview.api.toggle_browser_panel();
+        const physH = measureExpectedBrowserDockPhysH();
+        $("browser-toolbar").classList.add("open");
+        $("btn-top-browser").classList.add("hidden");
+        $("btn-top-library").classList.add("hidden");
+        await window.pywebview.api.toggle_browser_panel(physH);
+      });
+      $("btn-nav-close-browser").addEventListener("click", async () => {
+        $("browser-toolbar").classList.remove("open");
+        await window.pywebview.api.close_browser_panel();
       });
       $("btn-nav-back").addEventListener("click", async () => {
         await window.pywebview.api.browser_back();
@@ -2770,7 +2800,8 @@
       }
 
       if (window.pywebview && window.pywebview.api && window.pywebview.api.restore_browser_if_needed) {
-        await window.pywebview.api.restore_browser_if_needed();
+        const expectedPhysH = measureExpectedBrowserDockPhysH();
+        await window.pywebview.api.restore_browser_if_needed(expectedPhysH);
       }
     }
 

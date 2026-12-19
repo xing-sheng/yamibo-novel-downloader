@@ -102,6 +102,40 @@ class EmbeddedBrowserPanel:
         except Exception:
             return 1.0
 
+    def _begin_atomic_layout(self, form, ui_wv):
+        import System.Drawing as Drawing
+        try:
+            dark = Drawing.Color.FromArgb(255, 20, 24, 36)
+            form.BackColor = dark
+            if ui_wv is not None:
+                ui_wv.DefaultBackgroundColor = dark
+        except Exception:
+            pass
+        try:
+            import ctypes
+            hwnd = int(form.Handle.ToInt64())
+            ctypes.windll.user32.SendMessageW(hwnd, 0x000B, 0, 0)  # WM_SETREDRAW = False
+        except Exception:
+            pass
+        try:
+            form.SuspendLayout()
+        except Exception:
+            pass
+
+    def _end_atomic_layout(self, form):
+        try:
+            form.ResumeLayout(True)
+        except Exception:
+            pass
+        try:
+            import ctypes
+            hwnd = int(form.Handle.ToInt64())
+            ctypes.windll.user32.SendMessageW(hwnd, 0x000B, 1, 0)  # WM_SETREDRAW = True
+            # RDW_INVALIDATE(0x1) | RDW_ERASE(0x4) | RDW_ALLCHILDREN(0x80) | RDW_UPDATENOW(0x100) | RDW_FRAME(0x400)
+            ctypes.windll.user32.RedrawWindow(hwnd, None, None, 0x0585)
+        except Exception:
+            pass
+
     def _compute_dock_pixels(self, form):
         max_allowed = max(180, int(form.ClientSize.Height * 0.65))
         return max(36, min(int(self._dock_phys_h), max_allowed))
@@ -208,10 +242,17 @@ class EmbeddedBrowserPanel:
         else:
             self._expanded_for_browser = False
 
-    def switch_tab(self, tab_key, url=None):
+    def switch_tab(self, tab_key, url=None, dock_phys_h=None):
         if tab_key not in self._tabs:
             tab_key = self._active_tab
         explicit_url = (url or "").strip()
+        if dock_phys_h is not None:
+            try:
+                val = int(dock_phys_h)
+                if val >= 36:
+                    self._dock_phys_h = max(36, min(720, val))
+            except (TypeError, ValueError):
+                pass
 
         def _ui_switch():
             import System.Windows.Forms as WinForms
@@ -220,29 +261,33 @@ class EmbeddedBrowserPanel:
             if form is None or ui_wv is None:
                 return
 
-            self._expand_window_if_needed(form)
-            splitter = self._ensure_splitter(form)
+            self._begin_atomic_layout(form, ui_wv)
+            try:
+                self._expand_window_if_needed(form)
+                splitter = self._ensure_splitter(form)
 
-            self._suspended = False
-            self._active_tab = tab_key
-            tab = self._tabs[tab_key]
-            initial_url = explicit_url or tab["url"] or tab["pending_url"] or TAB_DEFAULTS[tab_key]
-            was_new = tab["wv"] is None
-            self._ensure_tab_webview(form, ui_wv, tab_key, initial_url)
+                self._suspended = False
+                self._active_tab = tab_key
+                tab = self._tabs[tab_key]
+                initial_url = explicit_url or tab["url"] or tab["pending_url"] or TAB_DEFAULTS[tab_key]
+                was_new = tab["wv"] is None
+                self._ensure_tab_webview(form, ui_wv, tab_key, initial_url)
 
-            # 仅显示当前标签页，隐藏另一标签页（保留完整 DOM 与滚动位置）
-            for key, t in self._tabs.items():
-                if t["wv"] is not None:
-                    t["wv"].Visible = (key == tab_key)
+                # 仅显示当前标签页，隐藏另一标签页（保留完整 DOM 与滚动位置）
+                for key, t in self._tabs.items():
+                    if t["wv"] is not None:
+                        t["wv"].Visible = (key == tab_key)
 
-            ui_wv.Dock = WinForms.DockStyle.Bottom
-            ui_wv.Height = self._compute_dock_pixels(form)
-            splitter.Visible = True
-            ui_wv.SendToBack()
-            splitter.BringToFront()
-            tab["wv"].BringToFront()
+                ui_wv.Dock = WinForms.DockStyle.Bottom
+                ui_wv.Height = self._compute_dock_pixels(form)
+                splitter.Visible = True
+                ui_wv.SendToBack()
+                splitter.BringToFront()
+                tab["wv"].BringToFront()
 
-            self._is_open = True
+                self._is_open = True
+            finally:
+                self._end_atomic_layout(form)
 
             if not was_new and explicit_url:
                 if tab["ready"] and tab["wv"].CoreWebView2 is not None:
@@ -259,13 +304,13 @@ class EmbeddedBrowserPanel:
 
         self._run_on_ui(_ui_switch)
 
-    def open(self, url=None):
+    def open(self, url=None, dock_phys_h=None):
         explicit_url = (url or "").strip()
         if explicit_url:
             target_tab = classify_site_tab(explicit_url) or self._active_tab
-            self.switch_tab(target_tab, url=explicit_url)
+            self.switch_tab(target_tab, url=explicit_url, dock_phys_h=dock_phys_h)
         else:
-            self.switch_tab(self._active_tab, url=None)
+            self.switch_tab(self._active_tab, url=None, dock_phys_h=dock_phys_h)
 
     def close(self):
         def _ui_close():
@@ -276,20 +321,24 @@ class EmbeddedBrowserPanel:
             if form is None or ui_wv is None:
                 return
 
-            for tab in self._tabs.values():
-                if tab["wv"] is not None:
-                    tab["wv"].Visible = False
-            if self._splitter is not None:
-                self._splitter.Visible = False
-            ui_wv.Dock = WinForms.DockStyle.Fill
-            ui_wv.BringToFront()
-            self._is_open = False
-            self._suspended = False
+            self._begin_atomic_layout(form, ui_wv)
+            try:
+                for tab in self._tabs.values():
+                    if tab["wv"] is not None:
+                        tab["wv"].Visible = False
+                if self._splitter is not None:
+                    self._splitter.Visible = False
+                ui_wv.Dock = WinForms.DockStyle.Fill
+                ui_wv.BringToFront()
+                self._is_open = False
+                self._suspended = False
 
-            if self._expanded_for_browser and self._saved_form_size and form.WindowState == WinForms.FormWindowState.Normal:
-                w, h = self._saved_form_size
-                form.Size = Drawing.Size(w, h)
-                self._expanded_for_browser = False
+                if self._expanded_for_browser and self._saved_form_size and form.WindowState == WinForms.FormWindowState.Normal:
+                    w, h = self._saved_form_size
+                    form.Size = Drawing.Size(w, h)
+                    self._expanded_for_browser = False
+            finally:
+                self._end_atomic_layout(form)
 
             if self._on_state_change:
                 threading.Thread(target=self._on_state_change, args=(False, self.current_url), daemon=True).start()
@@ -307,14 +356,18 @@ class EmbeddedBrowserPanel:
             form, ui_wv = self._get_form_and_ui_wv()
             if form is None or ui_wv is None:
                 return
-            for tab in self._tabs.values():
-                if tab["wv"] is not None:
-                    tab["wv"].Visible = False
-            if self._splitter is not None:
-                self._splitter.Visible = False
-            ui_wv.Dock = WinForms.DockStyle.Fill
-            ui_wv.BringToFront()
-            self._suspended = True
+            self._begin_atomic_layout(form, ui_wv)
+            try:
+                for tab in self._tabs.values():
+                    if tab["wv"] is not None:
+                        tab["wv"].Visible = False
+                if self._splitter is not None:
+                    self._splitter.Visible = False
+                ui_wv.Dock = WinForms.DockStyle.Fill
+                ui_wv.BringToFront()
+                self._suspended = True
+            finally:
+                self._end_atomic_layout(form)
 
         self._run_on_ui(_ui_suspend)
         return True
@@ -334,25 +387,32 @@ class EmbeddedBrowserPanel:
             tab = self._tabs.get(self._active_tab)
             if tab is None or tab["wv"] is None:
                 return
-            splitter = self._ensure_splitter(form)
-            for key, t in self._tabs.items():
-                if t["wv"] is not None:
-                    t["wv"].Visible = (key == self._active_tab)
-            ui_wv.Dock = WinForms.DockStyle.Bottom
-            ui_wv.Height = self._compute_dock_pixels(form)
-            splitter.Visible = True
-            ui_wv.SendToBack()
-            splitter.BringToFront()
-            tab["wv"].BringToFront()
+            self._begin_atomic_layout(form, ui_wv)
+            try:
+                splitter = self._ensure_splitter(form)
+                for key, t in self._tabs.items():
+                    if t["wv"] is not None:
+                        t["wv"].Visible = (key == self._active_tab)
+                ui_wv.Dock = WinForms.DockStyle.Bottom
+                ui_wv.Height = self._compute_dock_pixels(form)
+                splitter.Visible = True
+                ui_wv.SendToBack()
+                splitter.BringToFront()
+                tab["wv"].BringToFront()
+            finally:
+                self._end_atomic_layout(form)
 
         self._run_on_ui(_ui_resume)
         return True
 
     def set_dock_height(self, physical_height):
         try:
-            self._dock_phys_h = max(36, min(720, int(physical_height)))
+            new_h = max(36, min(720, int(physical_height)))
         except (TypeError, ValueError):
             return
+        if new_h == self._dock_phys_h and self._is_open and not self._suspended:
+            return
+        self._dock_phys_h = new_h
         if not self._is_open or self._suspended:
             return
 
@@ -360,7 +420,9 @@ class EmbeddedBrowserPanel:
             form, ui_wv = self._get_form_and_ui_wv()
             if form is None or ui_wv is None or not self._is_open:
                 return
-            ui_wv.Height = self._compute_dock_pixels(form)
+            target_h = self._compute_dock_pixels(form)
+            if ui_wv.Height != target_h:
+                ui_wv.Height = target_h
 
         self._run_on_ui(_ui_resize)
 
