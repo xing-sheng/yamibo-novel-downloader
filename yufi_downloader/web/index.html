@@ -248,6 +248,75 @@
       display: inline-block;
     }
 
+    /* 内置分屏浏览器导航条（仅展开内置浏览时显示） */
+    .browser-toolbar {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+    }
+
+    .browser-toolbar.open {
+      display: flex;
+    }
+
+    .browser-nav-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+
+    .btn-icon {
+      width: 28px;
+      height: 26px;
+      padding: 0;
+      font-size: 13px;
+    }
+
+    .btn-nav {
+      height: 26px;
+      padding: 0 9px;
+      font-size: 11.5px;
+    }
+
+    .btn-active-pill {
+      background: rgba(58, 128, 255, 0.68);
+      border-color: rgba(190, 220, 255, 0.90);
+    }
+
+    .page-detect-badge {
+      flex: 1;
+      min-width: 140px;
+      height: 26px;
+      padding: 0 10px;
+      border-radius: 7px;
+      background: rgba(14, 18, 30, 0.44);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      color: rgba(255, 255, 255, 0.84);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .page-detect-badge.ready {
+      border-color: rgba(91, 227, 140, 0.72);
+      background: rgba(24, 62, 44, 0.56);
+      color: #dfffe9;
+    }
+
+    .glass-input.captured {
+      border-color: rgba(91, 227, 140, 0.92);
+      box-shadow: 0 0 0 2px rgba(91, 227, 140, 0.28);
+    }
+
     /* 底部通透毛玻璃控制坞 */
     .glass-dock {
       width: 100%;
@@ -788,7 +857,20 @@
       </div>
     </div>
 
-    <div class="glass-dock">
+    <div class="glass-dock" id="glass-dock">
+      <!-- 分屏浏览器导航条（仅在展开内置浏览器时出现） -->
+      <div class="browser-toolbar" id="browser-toolbar">
+        <div class="browser-nav-group">
+          <button class="btn btn-icon" id="btn-nav-back" title="后退">←</button>
+          <button class="btn btn-icon" id="btn-nav-fwd" title="前进">→</button>
+          <button class="btn btn-icon" id="btn-nav-reload" title="刷新">↻</button>
+          <button class="btn btn-nav" id="btn-nav-newsite">百合会新站</button>
+          <button class="btn btn-nav" id="btn-nav-forum">百合会论坛</button>
+        </div>
+        <div class="page-detect-badge" id="page-detect-badge">浏览中：点开任意小说目录或论坛帖子将自动填入下方链接</div>
+        <button class="btn btn-nav" id="btn-close-browser">收起浏览</button>
+      </div>
+
       <div class="options-row">
         <div class="auth-group">
           <div class="login-pill" id="login-status-pill" title="论坛登录态会自动保存，无需每次重登">
@@ -796,6 +878,7 @@
             <span id="login-status-text">论坛：未登录</span>
           </div>
           <button class="btn btn-sm" id="btn-builtin-login">内置网页登录</button>
+          <button class="btn btn-sm" id="btn-toggle-browser" title="在窗口上方展开内置浏览器，一边找小说一边下载">内置浏览</button>
         </div>
 
         <div class="toggles-group">
@@ -878,9 +961,10 @@
         <div class="help-section">
           <div class="help-section-title">使用说明</div>
           <ul class="help-list">
-            <li><b>论坛登录</b>：点击「内置网页登录」直接在百合会官方页面登录，软件不保存任何明文密码，登录态自动持久化（未登录直接点下载也会自动跳转登录并续传）。</li>
+            <li><b>边逛边下</b>：点击「内置浏览」会在窗口上方展开内置网页，同时底部输入框、按钮与状态栏始终保留；浏览到小说目录页或论坛帖子时自动填入链接，也可以随时手动粘贴链接。</li>
+            <li><b>论坛登录</b>：点击「内置网页登录」直接在上方百合会官方页面登录，软件不保存任何明文密码，登录态自动持久化（未登录直接点下载也会自动展开登录页并续传）。</li>
             <li><b>不识别目录</b>：默认从作者前 3 篇发言识别目录以精确分章；若被非目录链接误导导致漏章，勾选此项直接按作者全部楼层抓取。</li>
-            <li><b>新站下载</b>：新站小说无需登录，直接粘贴含 <code class="url-code">novel/编号</code> 的目录页链接即可高速并发下载。</li>
+            <li><b>新站下载</b>：新站小说无需登录，直接浏览或粘贴含 <code class="url-code">novel/编号</code> 的目录页链接即可高速并发下载。</li>
           </ul>
         </div>
 
@@ -917,6 +1001,7 @@
       saveDir: "",
       loggedIn: false,
       loggedUser: "",
+      browserOpen: false,
       taskRunning: false,
       logOpen: false,
       logLines: [],
@@ -1019,12 +1104,14 @@
       }
 
       $("modal-backdrop").classList.add("open");
+      syncDockHeight(360);
     }
 
     function closeModal(confirmResult) {
       const cid = state.activeConfirmId;
       state.activeConfirmId = null;
       $("modal-backdrop").classList.remove("open");
+      syncDockHeight();
       if (cid && window.pywebview && window.pywebview.api) {
         window.pywebview.api.resolve_confirm(cid, Boolean(confirmResult));
       }
@@ -1067,6 +1154,26 @@
       }
     }
 
+    function syncDockHeight(minHeight = 0) {
+      if (!state.browserOpen || !window.pywebview || !window.pywebview.api) return;
+      requestAnimationFrame(() => {
+        const dockH = $("glass-dock").offsetHeight || 190;
+        const drawerH = state.logOpen ? ($("log-drawer").offsetHeight + 8) : 0;
+        const total = Math.max(minHeight, Math.ceil(dockH + drawerH + 28));
+        window.pywebview.api.set_dock_height(total);
+      });
+    }
+
+    function updateBrowserPanelUI(isOpen) {
+      state.browserOpen = Boolean(isOpen);
+      $("browser-toolbar").classList.toggle("open", state.browserOpen);
+      $("btn-toggle-browser").classList.toggle("btn-active-pill", state.browserOpen);
+      $("btn-toggle-browser").textContent = state.browserOpen ? "收起浏览" : "内置浏览";
+      if (state.browserOpen) {
+        syncDockHeight();
+      }
+    }
+
     function toggleLogDrawer(forceOpen) {
       state.logOpen = typeof forceOpen === "boolean" ? forceOpen : !state.logOpen;
       $("log-drawer").classList.toggle("open", state.logOpen);
@@ -1075,6 +1182,7 @@
         const body = $("log-drawer-body");
         body.scrollTop = body.scrollHeight;
       }
+      syncDockHeight();
     }
 
     window.__onBackendEvent = function (ev) {
@@ -1091,6 +1199,27 @@
           state.loggedUser = ev.username || "";
           updateLoginUI();
           break;
+        case "browser_state":
+          updateBrowserPanelUI(Boolean(ev.open));
+          break;
+        case "browser_url": {
+          const badge = $("page-detect-badge");
+          if (ev.downloadable && ev.url) {
+            const label = ev.kind === "new_site" ? "新站小说" : "论坛帖子";
+            badge.classList.add("ready");
+            badge.textContent = `● 已识别${label}，已自动填入下方链接`;
+            badge.title = ev.url;
+            const urlInput = $("input-url");
+            urlInput.value = ev.url;
+            urlInput.classList.add("captured");
+            setTimeout(() => urlInput.classList.remove("captured"), 900);
+          } else {
+            badge.classList.remove("ready");
+            badge.textContent = ev.url ? `浏览中：${ev.url}` : "浏览中：打开小说目录或论坛帖子后自动填入链接";
+            badge.title = ev.url || "";
+          }
+          break;
+        }
         case "task_state":
           state.taskRunning = Boolean(ev.running);
           $("btn-start").disabled = state.taskRunning;
@@ -1122,13 +1251,32 @@
 
       const triggerBuiltinLogin = async () => {
         $("help-modal-backdrop").classList.remove("open");
-        await window.pywebview.api.open_builtin_login(
-          $("input-url").value.trim(),
-          state.loggedIn
-        );
+        await window.pywebview.api.open_builtin_login(state.loggedIn);
       };
       $("btn-builtin-login").addEventListener("click", triggerBuiltinLogin);
       $("btn-help-login").addEventListener("click", triggerBuiltinLogin);
+
+      $("btn-toggle-browser").addEventListener("click", async () => {
+        await window.pywebview.api.toggle_browser_panel($("input-url").value.trim());
+      });
+      $("btn-close-browser").addEventListener("click", async () => {
+        await window.pywebview.api.close_browser_panel();
+      });
+      $("btn-nav-back").addEventListener("click", async () => {
+        await window.pywebview.api.browser_back();
+      });
+      $("btn-nav-fwd").addEventListener("click", async () => {
+        await window.pywebview.api.browser_forward();
+      });
+      $("btn-nav-reload").addEventListener("click", async () => {
+        await window.pywebview.api.browser_reload();
+      });
+      $("btn-nav-newsite").addEventListener("click", async () => {
+        await window.pywebview.api.browser_navigate("new_site");
+      });
+      $("btn-nav-forum").addEventListener("click", async () => {
+        await window.pywebview.api.browser_navigate("forum");
+      });
 
       $("btn-logout").addEventListener("click", async () => {
         await window.pywebview.api.logout_forum();
@@ -1160,15 +1308,18 @@
 
       $("btn-help").addEventListener("click", () => {
         $("help-modal-backdrop").classList.add("open");
+        syncDockHeight(400);
       });
 
       $("btn-close-help").addEventListener("click", () => {
         $("help-modal-backdrop").classList.remove("open");
+        syncDockHeight();
       });
 
       $("help-modal-backdrop").addEventListener("click", (e) => {
         if (e.target === $("help-modal-backdrop")) {
           $("help-modal-backdrop").classList.remove("open");
+          syncDockHeight();
         }
       });
 
@@ -1257,6 +1408,7 @@
 
       updateLoginUI();
       updateSaveDirUI();
+      updateBrowserPanelUI(Boolean(data.browser_open));
 
       // 还原切出预览/登录前的运行状态、状态栏和实时日志历史
       if (data.last_status && data.last_status.text) {

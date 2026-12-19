@@ -1,17 +1,21 @@
 import base64
 import ctypes
-import json
 import logging
 import mimetypes
 import os
 import sys
 import threading
-import time
 import traceback
 
 import webview
 
 from .constants import APP_DISPLAY_NAME, HELP_TEXT, NEW_SITE_MAX_WORKERS
+from .embedded_browser import (
+    DEFAULT_BROWSE_URL,
+    FORUM_HOME_URL,
+    NEW_SITE_HOME_URL,
+    EmbeddedBrowserPanel,
+)
 from .epub_builder import build_epub
 from .error_messages import format_user_error
 from .forum import handle_forum_url
@@ -21,7 +25,6 @@ from .login import (
     check_forum_session,
     clear_saved_cookies,
     create_forum_session,
-    extract_cookies_from_webview,
     get_saved_cookie_username,
     has_auth_cookie,
     save_cookie_dict,
@@ -32,6 +35,8 @@ from .ui_bridge import (
     bind_web_window,
     clear_log_history,
     get_ui_snapshot,
+    notify_browser_state,
+    notify_browser_url,
     notify_login_state,
     notify_task_state,
     resolve_confirm,
@@ -162,156 +167,53 @@ def read_clipboard_text():
 
 
 class AppApi:
-    def __init__(self, config, html_content):
+    def __init__(self, config):
         self._config = config
-        self._html_content = html_content
         self._window = None
+        self._browser_panel = None
         self._download_thread = None
         self._lock = threading.Lock()
+        self._cookie_sync_lock = threading.Lock()
         self._cancel_event = threading.Event()
-        self._builtin_mode = None  # None | "login" | "preview"
-        self._mode_token = 0
-        self._login_cancel_event = threading.Event()
         self._pending_task = None
-        self._draft_url = ""
         self._logged_in = False
         self._logged_user = get_saved_cookie_username()
 
     def _bind_window(self, window):
         self._window = window
         bind_web_window(window)
-
-    def _on_page_loaded(self):
-        """当窗口处于内置登录或内置预览模式时，注入返回浮条（登录模式顺带填充已有账号密码）。"""
-        if not self._builtin_mode or self._window is None:
-            return
-        cur_url = self._window.get_current_url() or ""
-        if not cur_url.startswith(("http://", "https://")):
-            return
-
-        is_login_mode = self._builtin_mode == "login"
-        banner_text = (
-            "百合会内置登录 — 登录成功后将自动保存状态并返回下载器"
-            if is_login_mode
-            else "内置原帖预览 — 可直接查看页面实际情况或完成验证"
+        self._browser_panel = EmbeddedBrowserPanel(
+            window,
+            on_url_change=self._on_browser_url_change,
+            on_cookies_ready=self._on_browser_cookies_ready,
+            on_state_change=notify_browser_state,
         )
-        banner_json = json.dumps(banner_text, ensure_ascii=False)
-        keep_cookie_js = (
-            "const keep = document.querySelector(\"form[name='login'] input[name='cookietime']\");"
-            "if (keep && !keep.checked) keep.checked = true;"
-            if is_login_mode
-            else ""
-        )
-        inject_js = f"""
-        (function() {{
-          if (!document.getElementById('yufi-login-banner')) {{
-            const bar = document.createElement('div');
-            bar.id = 'yufi-login-banner';
-            bar.style.cssText = [
-              'position:fixed', 'top:0', 'left:0', 'right:0', 'z-index:2147483647',
-              'display:flex', 'align-items:center', 'justify-content:space-between', 'gap:12px',
-              'padding:10px 16px', 'background:rgba(16,22,38,0.88)',
-              'backdrop-filter:blur(10px)', 'color:#fff',
-              'font-family:"Microsoft YaHei UI",sans-serif', 'font-size:13px',
-              'border-bottom:1px solid rgba(255,255,255,0.22)',
-              'box-shadow:0 4px 16px rgba(0,0,0,0.3)'
-            ].join(';');
-            const tip = document.createElement('span');
-            tip.textContent = {banner_json};
-            const btn = document.createElement('button');
-            btn.textContent = '← 返回下载器';
-            btn.style.cssText = [
-              'padding:5px 12px', 'border-radius:7px', 'cursor:pointer',
-              'border:1px solid rgba(255,255,255,0.45)',
-              'background:rgba(76,141,255,0.85)', 'color:#fff',
-              'font-family:inherit', 'font-size:12px', 'font-weight:600'
-            ].join(';');
-            btn.onclick = function() {{
-              if (window.pywebview && window.pywebview.api) {{
-                window.pywebview.api.cancel_builtin_login();
-              }}
-            }};
-            bar.appendChild(tip);
-            bar.appendChild(btn);
-            document.body.prepend(bar);
-            document.body.style.paddingTop = '48px';
-          }}
-          {keep_cookie_js}
-        }})();
-        """
-        try:
-            self._window.evaluate_js(inject_js)
-        except Exception as e:
-            logger.debug(f"注入内置顶部浮条跳过：{e}")
 
-    def _restore_main_ui(self, status_msg=None, status_color="green", resume_pending=False, defer_ms=0):
-        with self._lock:
-            self._builtin_mode = None
-            self._mode_token += 1
-            restore_token = self._mode_token
-            pending = self._pending_task if resume_pending else None
-            self._pending_task = None
+    def _on_browser_url_change(self, new_url):
+        site_kind, _ = parse_yamibo_target(new_url)
+        notify_browser_url(new_url, kind=site_kind or "", downloadable=bool(site_kind))
 
-        def _do_restore():
-            if defer_ms > 0:
-                time.sleep(defer_ms / 1000.0)
-            if restore_token != self._mode_token:
+    def _on_browser_cookies_ready(self, cookie_map):
+        if not has_auth_cookie(cookie_map):
+            return
+        with self._cookie_sync_lock:
+            was_logged_in = self._logged_in
+            save_cookie_dict(cookie_map, username="")
+            if was_logged_in and self._pending_task is None:
                 return
-            if self._window is not None:
-                try:
-                    self._window.evaluate_js("window.stop && window.stop();")
-                except Exception:
-                    pass
-                self._window.load_html(self._html_content)
-            time.sleep(0.5)
-            if restore_token != self._mode_token:
-                return
-            notify_login_state(self._logged_in, self._logged_user)
-            if status_msg and not (self._download_thread and self._download_thread.is_alive()):
-                update_status(status_msg, status_color)
-            if pending:
-                self.start_download(pending)
-
-        threading.Thread(target=_do_restore, daemon=True).start()
-
-    def _start_login_watcher(self, watch_token):
-        self._login_cancel_event.clear()
-
-        def _watch():
-            # 先给目标登录页一点加载时间，避免与尚未完成的跳转竞态
-            time.sleep(0.9)
-            while (
-                self._builtin_mode == "login"
-                and self._mode_token == watch_token
-                and not self._login_cancel_event.is_set()
-            ):
-                time.sleep(0.6)
-                if (
-                    self._builtin_mode != "login"
-                    or self._mode_token != watch_token
-                    or self._window is None
-                ):
-                    break
-                cur_url = self._window.get_current_url() or ""
-                if "yamibo.com" not in cur_url:
-                    continue
-                cookie_map = extract_cookies_from_webview(self._window)
-                if has_auth_cookie(cookie_map):
-                    save_cookie_dict(cookie_map, username="")
-                    session = create_forum_session()
-                    ok, logged_user = check_forum_session(session)
-                    if ok and self._builtin_mode == "login" and self._mode_token == watch_token:
-                        self._logged_in = True
-                        self._logged_user = logged_user
-                        logger.info(f"内置网页登录成功：{self._logged_user or '已登录'}")
-                        self._restore_main_ui(
-                            status_msg=f"论坛已登录：{self._logged_user}" if self._logged_user else "论坛已登录（Cookie 已保存）",
-                            status_color="green",
-                            resume_pending=True,
-                        )
-                        return
-
-        threading.Thread(target=_watch, daemon=True).start()
+            session = create_forum_session()
+            ok, logged_user = check_forum_session(session)
+            if ok:
+                self._logged_in = True
+                self._logged_user = logged_user
+                notify_login_state(True, logged_user)
+                if not was_logged_in:
+                    logger.info(f"内置浏览器检测到论坛登录成功：{logged_user or '已登录'}")
+                    update_status(f"论坛已登录：{logged_user}" if logged_user else "论坛已登录（Cookie 已保存）")
+                pending = self._pending_task
+                self._pending_task = None
+                if pending:
+                    self.start_download(pending)
 
     def get_init_state(self):
         snap = get_ui_snapshot()
@@ -319,24 +221,22 @@ class AppApi:
             "title": APP_DISPLAY_NAME,
             "help_text": HELP_TEXT,
             "config": dict(self._config),
-            "draft_url": self._draft_url,
             "logged_in": self._logged_in,
             "logged_user": self._logged_user,
+            "browser_open": self._browser_panel.is_open if self._browser_panel else False,
             "task_running": snap["task_running"],
             "last_status": snap["status"],
             "logs": snap["logs"],
         }
 
-    def clear_logs(self):
-        clear_log_history()
-        return {"ok": True}
-
     def save_preferences(self, prefs):
         if isinstance(prefs, dict):
-            if "draft_url" in prefs:
-                self._draft_url = str(prefs.pop("draft_url") or "")
             self._config.update(prefs)
             save_config(self._config)
+        return {"ok": True}
+
+    def clear_logs(self):
+        clear_log_history()
         return {"ok": True}
 
     def select_download_dir(self):
@@ -377,50 +277,78 @@ class AppApi:
         except Exception:
             return {"text": ""}
 
-    def _enter_builtin_login(self, pending_task=None, defer_ms=0):
-        if not self._window:
-            return
-        with self._lock:
-            self._pending_task = pending_task
-            self._builtin_mode = "login"
-            self._mode_token += 1
-            nav_token = self._mode_token
+    # === 内置分屏浏览器控制 API ===
+    def toggle_browser_panel(self, url=""):
+        if not self._browser_panel:
+            return {"open": False}
+        if self._browser_panel.is_open:
+            self._browser_panel.close()
+            return {"open": False}
+        target = (url or "").strip()
+        if target:
+            site_kind, normalized = parse_yamibo_target(target)
+            target = normalized if site_kind else (target if target.startswith(("http://", "https://")) else DEFAULT_BROWSE_URL)
+        self._browser_panel.open(target or DEFAULT_BROWSE_URL)
+        return {"open": True}
 
-        def _nav():
-            if defer_ms > 0:
-                time.sleep(defer_ms / 1000.0)
-            if self._window is not None and self._builtin_mode == "login" and self._mode_token == nav_token:
-                self._window.load_url(FORUM_LOGIN_URL)
-                self._start_login_watcher(nav_token)
+    def close_browser_panel(self):
+        if self._browser_panel and self._browser_panel.is_open:
+            self._browser_panel.close()
+        return {"open": False}
 
-        threading.Thread(target=_nav, daemon=True).start()
+    def set_dock_height(self, logical_height):
+        if self._browser_panel:
+            self._browser_panel.set_dock_height(logical_height)
+        return {"ok": True}
 
-    def open_builtin_login(self, draft_url="", force_switch=False):
-        if not self._window:
+    def browser_navigate(self, target):
+        if not self._browser_panel:
             return {"ok": False}
-        if draft_url:
-            self._draft_url = draft_url.strip()
-        # 如果已登录且点击了「切换账号」，先清理旧 Cookie 避免被立即弹回主界面
+        preset = {
+            "new_site": NEW_SITE_HOME_URL,
+            "forum": FORUM_HOME_URL,
+            "login": FORUM_LOGIN_URL,
+        }
+        url = preset.get(target, target)
+        self._browser_panel.open(url)
+        return {"ok": True}
+
+    def browser_back(self):
+        if self._browser_panel:
+            self._browser_panel.go_back()
+        return {"ok": True}
+
+    def browser_forward(self):
+        if self._browser_panel:
+            self._browser_panel.go_forward()
+        return {"ok": True}
+
+    def browser_reload(self):
+        if self._browser_panel:
+            self._browser_panel.reload()
+        return {"ok": True}
+
+    def open_builtin_login(self, force_switch=False):
+        if not self._browser_panel:
+            return {"ok": False}
         if force_switch or self._logged_in:
             clear_saved_cookies()
             self._logged_in = False
             self._logged_user = ""
-            try:
-                self._window.clear_cookies()
-            except Exception:
-                pass
+            self._browser_panel.clear_cookies()
             notify_login_state(False, "")
-        self._enter_builtin_login(pending_task=None, defer_ms=60)
+        self._pending_task = None
+        self._browser_panel.open(FORUM_LOGIN_URL)
+        update_status("请在上方内置页面完成登录（登录成功后自动同步）", "orange")
         return {"ok": True}
 
     def open_builtin_preview(self, raw_url=""):
-        if not self._window:
+        if not self._browser_panel:
             return {"ok": False}
         raw = (raw_url or "").strip()
         if not raw:
-            show_error("缺少链接", "请先在输入框粘贴要查看的小说或帖子链接。")
-            return {"ok": False}
-        self._draft_url = raw
+            self._browser_panel.open(FORUM_HOME_URL)
+            return {"ok": True}
         site_kind, normalized = parse_yamibo_target(raw)
         if site_kind:
             target = normalized
@@ -429,39 +357,17 @@ class AppApi:
         else:
             show_error("链接格式不支持", "请输入完整链接或包含 novel/编号、thread-编号、tid=编号 的百合会链接。")
             return {"ok": False}
-        with self._lock:
-            self._pending_task = None
-            self._builtin_mode = "preview"
-            self._mode_token += 1
-            nav_token = self._mode_token
-
-        def _nav():
-            time.sleep(0.06)
-            if self._window is not None and self._builtin_mode == "preview" and self._mode_token == nav_token:
-                self._window.load_url(target)
-
-        threading.Thread(target=_nav, daemon=True).start()
+        self._browser_panel.open(target)
         return {"ok": True}
 
-    def cancel_builtin_login(self):
-        was_preview = self._builtin_mode == "preview"
-        self._login_cancel_event.set()
-        if was_preview and self._window is not None:
-            try:
-                cur_url = self._window.get_current_url() or ""
-                if "yamibo.com" in cur_url:
-                    cookie_map = extract_cookies_from_webview(self._window)
-                    if has_auth_cookie(cookie_map):
-                        save_cookie_dict(cookie_map, username="")
-                        session = create_forum_session()
-                        ok, logged_user = check_forum_session(session)
-                        if ok:
-                            self._logged_in = True
-                            self._logged_user = logged_user
-            except Exception:
-                pass
-        # 延迟 60ms 再切回主界面，确保当前 JS 回调先安全返回，避免 pywebview 回调销毁报错
-        self._restore_main_ui(status_msg=None, resume_pending=False, defer_ms=60)
+    def logout_forum(self):
+        clear_saved_cookies()
+        self._logged_in = False
+        self._logged_user = ""
+        if self._browser_panel:
+            self._browser_panel.clear_cookies()
+        notify_login_state(False, "")
+        update_status("已清除论坛登录态")
         return {"ok": True}
 
     def cancel_download(self):
@@ -472,19 +378,6 @@ class AppApi:
         logger.warning("收到停止请求，正在中止当前下载任务...")
         update_status("正在停止下载...", "orange")
         return {"cancelling": True}
-
-    def logout_forum(self):
-        clear_saved_cookies()
-        self._logged_in = False
-        self._logged_user = ""
-        try:
-            if self._window is not None:
-                self._window.clear_cookies()
-        except Exception:
-            pass
-        notify_login_state(False, "")
-        update_status("已清除论坛登录态")
-        return {"ok": True}
 
     def resolve_confirm(self, req_id, ok):
         resolve_confirm(req_id, ok)
@@ -497,10 +390,9 @@ class AppApi:
         export_txt = bool(payload.get("output_txt", True))
         export_epub = bool(payload.get("output_epub", False))
         skip_toc = bool(payload.get("skip_toc_detection", False))
-        self._draft_url = url
 
         if not url:
-            show_error("缺少链接", "请先粘贴要下载的小说 URL。")
+            show_error("缺少链接", "请先粘贴小说链接，或点击「内置浏览」打开想下载的小说/帖子页面。")
             return {"started": False}
         if not save_dir:
             show_error("未选择保存位置", "请先点击「保存位置」选择一个保存文件夹。")
@@ -628,8 +520,10 @@ class AppApi:
             with self._lock:
                 self._download_thread = None
 
-        if need_builtin_login:
-            self._enter_builtin_login(pending_task=task)
+        if need_builtin_login and self._browser_panel:
+            self._pending_task = task
+            self._browser_panel.open(FORUM_LOGIN_URL)
+            update_status("请在上方内置页面登录百合会，登录后将自动继续下载", "orange")
 
 
 def main():
@@ -641,7 +535,7 @@ def main():
             pass
     config = load_config()
     html_content = load_ui_html()
-    api = AppApi(config, html_content)
+    api = AppApi(config)
     icon_path = get_app_icon_path()
     app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
     storage_dir = os.path.join(app_dir, ".webview_data")
@@ -674,7 +568,12 @@ def main():
     api._bind_window(window)
 
     def _on_resized(w, h):
-        if not win_state["maximized"] and w >= min_w and h >= min_h:
+        if (
+            not win_state["maximized"]
+            and not (api._browser_panel and api._browser_panel.is_open)
+            and w >= min_w
+            and h >= min_h
+        ):
             win_state["width"] = int(w)
             win_state["height"] = int(h)
 
@@ -685,9 +584,8 @@ def main():
         win_state["maximized"] = False
 
     def _on_closing():
-        api._login_cancel_event.set()
         try:
-            if not win_state["maximized"]:
+            if not win_state["maximized"] and not (api._browser_panel and api._browser_panel.is_open):
                 cur_w = int(window.width)
                 cur_h = int(window.height)
                 if cur_w >= min_w and cur_h >= min_h:
@@ -704,10 +602,8 @@ def main():
     window.events.maximized += _on_maximized
     window.events.restored += _on_restored
     window.events.closing += _on_closing
-    window.events.loaded += api._on_page_loaded
 
     def _on_started():
-        # 启动后后台静默检查本地 Cookie 是否有效
         def _check_cookie():
             session = create_forum_session()
             ok, logged_user = check_forum_session(session)

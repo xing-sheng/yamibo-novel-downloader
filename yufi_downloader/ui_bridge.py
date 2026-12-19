@@ -104,6 +104,14 @@ def notify_task_state(running):
     emit_event("task_state", {"running": bool(running)})
 
 
+def notify_browser_state(is_open, url=""):
+    emit_event("browser_state", {"open": bool(is_open), "url": url or ""})
+
+
+def notify_browser_url(url, kind="", downloadable=False):
+    emit_event("browser_url", {"url": url or "", "kind": kind or "", "downloadable": bool(downloadable)})
+
+
 def ask_user_confirm(title, message):
     """阻塞当前工作线程，直到用户在前端弹窗中点击确认或取消。"""
     if _web_window is None:
