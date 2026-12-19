@@ -288,6 +288,17 @@
       border-color: rgba(190, 220, 255, 0.90);
     }
 
+    .btn-active-orange {
+      background: rgba(242, 132, 34, 0.76);
+      border-color: rgba(255, 224, 178, 0.92);
+      box-shadow: 0 2px 12px rgba(242, 132, 34, 0.42);
+    }
+
+    .btn-active-orange:hover:not(:disabled) {
+      background: rgba(252, 148, 52, 0.86);
+      border-color: rgba(255, 236, 206, 0.96);
+    }
+
     .page-detect-badge {
       flex: 1;
       min-width: 140px;
@@ -1875,7 +1886,7 @@
         $("library-panel").classList.remove("open");
       }
       $("browser-toolbar").classList.toggle("open", state.browserOpen && !state.libraryOpen);
-      $("btn-toggle-browser").classList.toggle("btn-active-pill", state.browserOpen && !state.libraryOpen);
+      $("btn-toggle-browser").classList.toggle("btn-active-orange", state.browserOpen && !state.libraryOpen);
       $("btn-toggle-browser").textContent = (state.browserOpen && !state.libraryOpen) ? "收起百合会" : "打开百合会";
       updateTopLibraryVisibility();
       if (url) {
@@ -2313,7 +2324,7 @@
       state.libraryOpen = next;
       $("library-panel").classList.toggle("open", state.libraryOpen);
       $("browser-toolbar").classList.toggle("open", state.browserOpen && !state.libraryOpen);
-      $("btn-toggle-browser").classList.toggle("btn-active-pill", state.browserOpen && !state.libraryOpen);
+      $("btn-toggle-browser").classList.toggle("btn-active-orange", state.browserOpen && !state.libraryOpen);
       $("btn-toggle-browser").textContent = (state.browserOpen && !state.libraryOpen) ? "收起百合会" : "打开百合会";
       updateTopLibraryVisibility();
 
