@@ -22,14 +22,16 @@ from .login import (
     page_requires_login,
 )
 from .ui_bridge import notify_login_state, show_error, update_status
-from .utils import clean_filename, cleanup_epub_temp_dirs
+from .utils import DownloadCancelledError, check_cancelled, clean_filename, cleanup_epub_temp_dirs
 
 logger = logging.getLogger(__name__)
 
 
-def _fetch_forum_soup(session, url, referer=FORUM_BASE_URL, retries=2):
+def _fetch_forum_soup(session, url, referer=FORUM_BASE_URL, retries=2, cancel_event=None, label="页面"):
     last_err = None
     for attempt in range(1, retries + 1):
+        check_cancelled(cancel_event)
+        t0 = time.time()
         try:
             resp = session.get(
                 url,
@@ -37,15 +39,20 @@ def _fetch_forum_soup(session, url, referer=FORUM_BASE_URL, retries=2):
                 timeout=20,
                 allow_redirects=True,
             )
+            elapsed = time.time() - t0
+            logger.info(f"获取{label}成功：HTTP {resp.status_code} ({elapsed:.2f}s)")
             resp.raise_for_status()
             if page_requires_login(resp.text):
                 raise ForumLoginRequiredError("论坛登录态已失效，请在内置网页重新登录。")
             return BeautifulSoup(resp.text, "html.parser"), resp.url
-        except ForumLoginRequiredError:
+        except (ForumLoginRequiredError, DownloadCancelledError):
             raise
         except Exception as e:
             last_err = e
+            elapsed = time.time() - t0
+            logger.warning(f"获取{label}第 {attempt}/{retries} 次失败 ({elapsed:.2f}s)：{e}")
             if attempt < retries:
+                check_cancelled(cancel_event)
                 sleep(0.6)
     raise last_err
 
@@ -344,9 +351,10 @@ def extract_post_content_by_pid(soup, pid, author_name=None):
     return post_content.strip()
 
 
-def collect_precise_posts_from_page(session, soup, page_url, toc_items, collected, collected_images, save_dir, base_name, export_epub):
+def collect_precise_posts_from_page(session, soup, page_url, toc_items, collected, collected_images, save_dir, base_name, export_epub, cancel_event=None):
     found_count = 0
     for idx, item in enumerate(toc_items):
+        check_cancelled(cancel_event)
         if idx in collected:
             continue
 
@@ -362,6 +370,7 @@ def collect_precise_posts_from_page(session, soup, page_url, toc_items, collecte
         if export_epub and img_urls:
             image_dir = os.path.join(save_dir, "_epub_images")
             for img_i, img_url in enumerate(img_urls, 1):
+                check_cancelled(cancel_event)
                 saved = _download_forum_image(
                     session,
                     img_url,
@@ -378,13 +387,14 @@ def collect_precise_posts_from_page(session, soup, page_url, toc_items, collecte
     return found_count
 
 
-def build_precise_content_from_toc(session, first_page_soup, first_page_url, toc_items, author_page_url, max_page, save_dir, base_name, export_epub):
+def build_precise_content_from_toc(session, first_page_soup, first_page_url, toc_items, author_page_url, max_page, save_dir, base_name, export_epub, cancel_event=None):
     collected = {}
     collected_images = {}
     total = len(toc_items)
     update_status(f"当前进度 0/{total}")
 
     for page in range(1, max_page + 1):
+        check_cancelled(cancel_event)
         page_url = first_page_url if page == 1 else f"{author_page_url}&page={page}"
         logger.info(f"扫描作者页第 {page}/{max_page} 页")
         if page == 1:
@@ -392,10 +402,13 @@ def build_precise_content_from_toc(session, first_page_soup, first_page_url, toc
             final_url = first_page_url
         else:
             sleep(random.uniform(0.15, 0.35))
-            post_soup, final_url = _fetch_forum_soup(session, page_url, referer=author_page_url)
+            check_cancelled(cancel_event)
+            post_soup, final_url = _fetch_forum_soup(
+                session, page_url, referer=author_page_url, cancel_event=cancel_event, label=f"作者页第 {page}/{max_page} 页"
+            )
 
         found_count = collect_precise_posts_from_page(
-            session, post_soup, final_url, toc_items, collected, collected_images, save_dir, base_name, export_epub
+            session, post_soup, final_url, toc_items, collected, collected_images, save_dir, base_name, export_epub, cancel_event=cancel_event
         )
         if found_count:
             logger.info(f"当前页面提取到 {found_count} 个目录楼层，累计 {len(collected)}/{total}")
@@ -408,6 +421,7 @@ def build_precise_content_from_toc(session, first_page_soup, first_page_url, toc
     if len(collected) < total:
         logger.info(f"作者页扫描后仍缺少 {total - len(collected)} 个目录项，按目录链接补抓")
         for idx, item in enumerate(toc_items, 1):
+            check_cancelled(cancel_event)
             item_index = idx - 1
             if item_index in collected:
                 continue
@@ -415,9 +429,12 @@ def build_precise_content_from_toc(session, first_page_soup, first_page_url, toc
             logger.info(f"补抓目录链接第 {idx}/{total} 项：{item['title']} (pid={item['pid']})")
             update_status(f"补抓第 {len(collected)}/{total} 章...")
             sleep(random.uniform(0.15, 0.35))
-            post_soup, final_url = _fetch_forum_soup(session, item["href"], referer=author_page_url)
+            check_cancelled(cancel_event)
+            post_soup, final_url = _fetch_forum_soup(
+                session, item["href"], referer=author_page_url, cancel_event=cancel_event, label=f"补抓章节 {item['title']}"
+            )
             found_count = collect_precise_posts_from_page(
-                session, post_soup, final_url, toc_items, collected, collected_images, save_dir, base_name, export_epub
+                session, post_soup, final_url, toc_items, collected, collected_images, save_dir, base_name, export_epub, cancel_event=cancel_event
             )
             if found_count:
                 update_status(f"当前进度 {len(collected)}/{total}")
@@ -587,7 +604,7 @@ def find_core_title_and_modifiers(title):
     return core_title + "".join(modifier_blocks)
 
 
-def handle_forum_url(url, save_dir, username, password, export_txt, export_epub, skip_toc_detection=False):
+def handle_forum_url(url, save_dir, username, password, export_txt, export_epub, skip_toc_detection=False, cancel_event=None):
     """纯 HTTP + 持久化 Cookie 抓取百合会论坛文章（零浏览器弹窗、零 WebDriver）。
 
     若未登录且无法通过静默 HTTP 登录，则抛出 ForumLoginRequiredError 交由主界面拉起内置网页登录。
@@ -596,10 +613,12 @@ def handle_forum_url(url, save_dir, username, password, export_txt, export_epub,
     try:
         logger.info("===== 开始论坛抓取（纯 HTTP 模式） =====")
         start_time = time.time()
+        check_cancelled(cancel_event)
         session = create_forum_session()
 
         update_status("正在校验论坛登录态...")
         logged_in, logged_user = check_forum_session(session)
+        check_cancelled(cancel_event)
         if logged_in:
             notify_login_state(True, logged_user)
             logger.info(f"复用已保存论坛登录态：{logged_user}")
@@ -611,8 +630,9 @@ def handle_forum_url(url, save_dir, username, password, export_txt, export_epub,
             else:
                 raise ForumLoginRequiredError("尚未登录百合会论坛，将自动打开内置网页登录。")
 
+        check_cancelled(cancel_event)
         update_status("正在加载帖子首页...")
-        soup, _ = _fetch_forum_soup(session, url)
+        soup, _ = _fetch_forum_soup(session, url, cancel_event=cancel_event, label="帖子首页")
 
         authorid_match = re.search(r"authorid=(\d+)", url)
         authorid = authorid_match.group(1) if authorid_match else get_authorid_from_page(soup)
@@ -620,13 +640,15 @@ def handle_forum_url(url, save_dir, username, password, export_txt, export_epub,
         title = soup.find("span", id="thread_subject").text.strip() if soup.find("span", id="thread_subject") else "未命名小说"
         title = find_core_title_and_modifiers(title)
         author = soup.find("a", class_="xw1").text.strip() if soup.find("a", class_="xw1") else "未知作者"
+        logger.info(f"解析帖子成功：《{title}》 作者：{author} (tid={tid})")
 
         base_forum_url = "https://bbs.yamibo.com/forum.php"
         author_page_base = f"{base_forum_url}?mod=viewthread&tid={tid}&extra=&authorid={authorid}"
         page_url = f"{author_page_base}&page=1"
 
+        check_cancelled(cancel_event)
         update_status("正在分析作者楼层与目录...")
-        soupt, first_final_url = _fetch_forum_soup(session, page_url, referer=url)
+        soupt, first_final_url = _fetch_forum_soup(session, page_url, referer=url, cancel_event=cancel_event, label="作者页第 1 页")
         max_page = get_max_page(soupt)
         logger.info(f"作者页总页数：{max_page}")
 
@@ -636,6 +658,7 @@ def handle_forum_url(url, save_dir, username, password, export_txt, export_epub,
         base_name = f"{clean_filename(title)}_{clean_filename(author)}"
 
         if export_epub:
+            check_cancelled(cancel_event)
             cover_url = extract_cover_image_url_from_first_author_post(soupt, author)
             if cover_url:
                 cover_image_path = _download_forum_image(
@@ -657,7 +680,7 @@ def handle_forum_url(url, save_dir, username, password, export_txt, export_epub,
             logger.info(f"检测到前三篇发言中的目录链接 {len(toc_items)} 个，启用 pid 精确下载模式")
             update_status(f"检测到目录，开始高速抓取 {len(toc_items)} 章...")
             content, chapter_titles, chapter_images = build_precise_content_from_toc(
-                session, soupt, first_final_url, toc_items, author_page_base, max_page, save_dir, base_name, export_epub
+                session, soupt, first_final_url, toc_items, author_page_base, max_page, save_dir, base_name, export_epub, cancel_event=cancel_event
             )
             if not content.strip():
                 raise Exception("检测到目录，但没有成功提取到任何章节正文")
@@ -666,11 +689,16 @@ def handle_forum_url(url, save_dir, username, password, export_txt, export_epub,
             update_status(f"正在抓取第 1/{max_page} 页...")
             content = extract_novel_content(soupt, author, False)
             for page_idx in range(2, max_page + 1):
+                check_cancelled(cancel_event)
                 update_status(f"正在抓取第 {page_idx}/{max_page} 页...")
                 sleep(random.uniform(0.15, 0.35))
-                next_soup, _ = _fetch_forum_soup(session, f"{author_page_base}&page={page_idx}", referer=author_page_base)
+                check_cancelled(cancel_event)
+                next_soup, _ = _fetch_forum_soup(
+                    session, f"{author_page_base}&page={page_idx}", referer=author_page_base, cancel_event=cancel_event, label=f"作者页第 {page_idx}/{max_page} 页"
+                )
                 content += extract_novel_content(next_soup, author, False)
 
+        check_cancelled(cancel_event)
         os.makedirs(save_dir, exist_ok=True)
         saved_files = []
         if export_txt:
@@ -696,8 +724,9 @@ def handle_forum_url(url, save_dir, username, password, export_txt, export_epub,
         logger.info(f"保存成功（耗时 {elapsed:.1f}s）：{', '.join(saved_files)}")
         update_status(f"下载完成（用时 {elapsed:.1f}s），已保存！")
 
-    except ForumLoginRequiredError:
-        # 交由 app.py 自动切入内置网页登录并续传
+    except (ForumLoginRequiredError, DownloadCancelledError):
+        if save_dir:
+            cleanup_epub_temp_dirs(save_dir)
         raise
 
     except Exception as e:

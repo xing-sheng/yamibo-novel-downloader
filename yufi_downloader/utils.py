@@ -9,6 +9,15 @@ CONFIG_FILE = "config.json"
 logger = logging.getLogger(__name__)
 
 
+class DownloadCancelledError(Exception):
+    """用户手动取消下载任务时抛出的控制异常。"""
+
+
+def check_cancelled(cancel_event):
+    if cancel_event is not None and cancel_event.is_set():
+        raise DownloadCancelledError("用户取消了下载")
+
+
 def resource_path(relative_path):
     if hasattr(sys, '_MEIPASS'):
         return os.path.join(sys._MEIPASS, relative_path)

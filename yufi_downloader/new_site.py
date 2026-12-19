@@ -11,7 +11,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from .ui_bridge import update_status
-from .utils import clean_filename
+from .utils import DownloadCancelledError, check_cancelled, clean_filename
 
 logger = logging.getLogger(__name__)
 
@@ -107,13 +107,15 @@ def download_chapter(url, file_path, chapter_idx, total_chapters):
         print(f"下载章节失败: {e}")
     return None
 
-def fetch_chapter_content(chapter, chapter_idx, total_chapters, retries=2):
+def fetch_chapter_content(chapter, chapter_idx, total_chapters, retries=2, cancel_event=None):
     chapter_title = chapter.get("title") or f"章节{chapter_idx}"
     url = chapter["url"]
 
     for attempt in range(1, retries + 1):
+        check_cancelled(cancel_event)
         try:
             sleep(random.uniform(0.2, 0.7))
+            check_cancelled(cancel_event)
             response = requests.get(url, headers=get_new_site_headers(referer="https://www.yamibo.com/"), timeout=15)
             response.raise_for_status()
             soup = BeautifulSoup(response.text, "html.parser")
@@ -138,6 +140,8 @@ def fetch_chapter_content(chapter, chapter_idx, total_chapters, retries=2):
                 "book_title": book_title,
                 "text": chapter_text,
             }
+        except DownloadCancelledError:
+            raise
         except Exception as e:
             logger.warning(f"新站章节下载失败：{chapter_idx}/{total_chapters} {chapter_title} 第{attempt}次 err={e}")
             if attempt >= retries:
@@ -146,7 +150,7 @@ def fetch_chapter_content(chapter, chapter_idx, total_chapters, retries=2):
 
     return None
 
-def fetch_chapters_concurrently(chapters, max_workers=4):
+def fetch_chapters_concurrently(chapters, max_workers=4, cancel_event=None):
     results = []
     total = len(chapters)
     completed = 0
@@ -154,11 +158,15 @@ def fetch_chapters_concurrently(chapters, max_workers=4):
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         future_map = {
-            executor.submit(fetch_chapter_content, chapter, idx + 1, total): idx
+            executor.submit(fetch_chapter_content, chapter, idx + 1, total, 2, cancel_event): idx
             for idx, chapter in enumerate(chapters)
         }
 
         for future in as_completed(future_map):
+            if cancel_event is not None and cancel_event.is_set():
+                for pending in future_map:
+                    pending.cancel()
+                raise DownloadCancelledError("用户取消了下载")
             completed += 1
             update_status(f"当前进度 {completed}/{total}")
             result = future.result()

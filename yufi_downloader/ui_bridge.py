@@ -1,3 +1,4 @@
+import datetime
 import json
 import logging
 import threading
@@ -31,6 +32,31 @@ def emit_event(event_type, payload=None):
 def update_status(text, color="green"):
     clean_text = " ".join(str(text).split())
     emit_event("status", {"text": clean_text, "color": color})
+
+
+def push_log(text, level="info"):
+    ts = datetime.datetime.now().strftime("%H:%M:%S")
+    first_line = str(text or "").strip().splitlines()[0] if str(text or "").strip() else ""
+    if not first_line:
+        return
+    emit_event("log", {"time": ts, "level": level, "text": first_line})
+
+
+class WebViewLogHandler(logging.Handler):
+    """将 yufi_downloader 日志实时同步到前端可折叠日志抽屉。"""
+
+    def emit(self, record):
+        try:
+            msg = self.format(record)
+            if record.levelno >= logging.ERROR:
+                level = "error"
+            elif record.levelno >= logging.WARNING:
+                level = "warn"
+            else:
+                level = "info"
+            push_log(msg, level=level)
+        except Exception:
+            pass
 
 
 def show_error(title, message):

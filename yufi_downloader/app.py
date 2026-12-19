@@ -28,6 +28,7 @@ from .login import (
 )
 from .new_site import download_new_site_cover, fetch_chapters_concurrently, get_chapter_links
 from .ui_bridge import (
+    WebViewLogHandler,
     bind_web_window,
     notify_login_state,
     notify_task_state,
@@ -36,7 +37,15 @@ from .ui_bridge import (
     show_info,
     update_status,
 )
-from .utils import clean_filename, cleanup_epub_temp_dirs, load_config, parse_yamibo_target, resource_path, save_config
+from .utils import (
+    DownloadCancelledError,
+    clean_filename,
+    cleanup_epub_temp_dirs,
+    load_config,
+    parse_yamibo_target,
+    resource_path,
+    save_config,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +61,12 @@ def init_logger():
             logging.StreamHandler(),
         ],
     )
+    pkg_logger = logging.getLogger("yufi_downloader")
+    if not any(isinstance(h, WebViewLogHandler) for h in pkg_logger.handlers):
+        wv_handler = WebViewLogHandler()
+        wv_handler.setLevel(logging.INFO)
+        wv_handler.setFormatter(logging.Formatter("%(message)s"))
+        pkg_logger.addHandler(wv_handler)
 
 
 def get_background_image_path():
@@ -145,7 +160,8 @@ class AppApi:
         self._window = None
         self._download_thread = None
         self._lock = threading.Lock()
-        self._in_login_mode = False
+        self._cancel_event = threading.Event()
+        self._builtin_mode = None  # None | "login" | "preview"
         self._login_cancel_event = threading.Event()
         self._pending_task = None
         self._draft_url = ""
@@ -157,15 +173,22 @@ class AppApi:
         bind_web_window(window)
 
     def _on_page_loaded(self):
-        """当窗口处于内置登录模式时，向百合会登录页注入返回浮条并自动填充已有账号密码。"""
-        if not self._in_login_mode or self._window is None:
+        """当窗口处于内置登录或内置预览模式时，注入返回浮条（登录模式顺带填充已有账号密码）。"""
+        if not self._builtin_mode or self._window is None:
             return
         cur_url = self._window.get_current_url() or ""
-        if "yamibo.com" not in cur_url:
+        if not cur_url.startswith(("http://", "https://")):
             return
 
-        u_json = json.dumps(self._config.get("username", ""), ensure_ascii=False)
-        p_json = json.dumps(self._config.get("password", ""), ensure_ascii=False)
+        is_login_mode = self._builtin_mode == "login"
+        banner_text = (
+            "百合会内置登录 — 登录成功后将自动保存状态并返回下载器"
+            if is_login_mode
+            else "内置原帖预览 — 可直接查看页面实际情况或完成验证"
+        )
+        u_json = json.dumps(self._config.get("username", "") if is_login_mode else "", ensure_ascii=False)
+        p_json = json.dumps(self._config.get("password", "") if is_login_mode else "", ensure_ascii=False)
+        banner_json = json.dumps(banner_text, ensure_ascii=False)
         inject_js = f"""
         (function() {{
           if (!document.getElementById('yufi-login-banner')) {{
@@ -181,7 +204,7 @@ class AppApi:
               'box-shadow:0 4px 16px rgba(0,0,0,0.3)'
             ].join(';');
             const tip = document.createElement('span');
-            tip.textContent = '百合会内置登录 — 登录成功后将自动保存状态并返回下载器';
+            tip.textContent = {banner_json};
             const btn = document.createElement('button');
             btn.textContent = '← 返回下载器';
             btn.style.cssText = [
@@ -202,21 +225,23 @@ class AppApi:
           }}
           const u = {u_json};
           const p = {p_json};
-          const uInput = document.querySelector("form[name='login'] input[name='username']");
-          const pInput = document.querySelector("form[name='login'] input[name='password']");
-          if (u && uInput && !uInput.value) uInput.value = u;
-          if (p && pInput && !pInput.value) pInput.value = p;
-          const keep = document.querySelector("form[name='login'] input[name='cookietime']");
-          if (keep && !keep.checked) keep.checked = true;
+          if (u || p) {{
+            const uInput = document.querySelector("form[name='login'] input[name='username']");
+            const pInput = document.querySelector("form[name='login'] input[name='password']");
+            if (u && uInput && !uInput.value) uInput.value = u;
+            if (p && pInput && !pInput.value) pInput.value = p;
+            const keep = document.querySelector("form[name='login'] input[name='cookietime']");
+            if (keep && !keep.checked) keep.checked = true;
+          }}
         }})();
         """
         try:
             self._window.evaluate_js(inject_js)
         except Exception as e:
-            logger.debug(f"注入内置登录浮条跳过：{e}")
+            logger.debug(f"注入内置顶部浮条跳过：{e}")
 
     def _restore_main_ui(self, status_msg=None, status_color="green", resume_pending=False):
-        self._in_login_mode = False
+        self._builtin_mode = None
         pending = self._pending_task if resume_pending else None
         self._pending_task = None
 
@@ -237,9 +262,9 @@ class AppApi:
         self._login_cancel_event.clear()
 
         def _watch():
-            while self._in_login_mode and not self._login_cancel_event.is_set():
+            while self._builtin_mode == "login" and not self._login_cancel_event.is_set():
                 time.sleep(0.6)
-                if not self._in_login_mode or self._window is None:
+                if self._builtin_mode != "login" or self._window is None:
                     break
                 cur_url = self._window.get_current_url() or ""
                 if "yamibo.com" not in cur_url:
@@ -316,14 +341,60 @@ class AppApi:
         if not self._window:
             return
         self._pending_task = pending_task
-        self._in_login_mode = True
+        self._builtin_mode = "login"
         self._window.load_url(FORUM_LOGIN_URL)
         self._start_login_watcher()
 
+    def open_builtin_preview(self, raw_url=""):
+        if not self._window:
+            return {"ok": False}
+        raw = (raw_url or "").strip()
+        if not raw:
+            show_error("缺少链接", "请先在输入框粘贴要查看的小说或帖子链接。")
+            return {"ok": False}
+        self._draft_url = raw
+        site_kind, normalized = parse_yamibo_target(raw)
+        if site_kind:
+            target = normalized
+        elif raw.startswith(("http://", "https://")):
+            target = raw
+        else:
+            show_error("链接格式不支持", "请输入完整链接或包含 novel/编号、thread-编号、tid=编号 的百合会链接。")
+            return {"ok": False}
+        self._pending_task = None
+        self._builtin_mode = "preview"
+        self._window.load_url(target)
+        return {"ok": True}
+
     def cancel_builtin_login(self):
+        was_preview = self._builtin_mode == "preview"
         self._login_cancel_event.set()
+        # 预览模式返回时顺手同步可能产生的登录态 Cookie
+        if was_preview and self._window is not None:
+            try:
+                cur_url = self._window.get_current_url() or ""
+                if "yamibo.com" in cur_url:
+                    cookie_map = extract_cookies_from_webview(self._window)
+                    if has_auth_cookie(cookie_map):
+                        save_cookie_dict(cookie_map, username=self._config.get("username", ""))
+                        session = create_forum_session()
+                        ok, logged_user = check_forum_session(session)
+                        if ok:
+                            self._logged_in = True
+                            self._logged_user = logged_user or self._config.get("username", "")
+            except Exception:
+                pass
         self._restore_main_ui(status_msg="已返回下载器", status_color="green", resume_pending=False)
         return {"ok": True}
+
+    def cancel_download(self):
+        with self._lock:
+            if not (self._download_thread and self._download_thread.is_alive()):
+                return {"cancelling": False}
+            self._cancel_event.set()
+        logger.warning("收到停止请求，正在中止当前下载任务...")
+        update_status("正在停止下载...", "orange")
+        return {"cancelling": True}
 
     def logout_forum(self):
         clear_saved_cookies()
@@ -378,6 +449,7 @@ class AppApi:
             })
             save_config(self._config)
 
+            self._cancel_event.clear()
             notify_task_state(True)
             update_status("任务启动中...")
             task_snapshot = {
@@ -416,7 +488,9 @@ class AppApi:
                     show_error("未找到章节", "未能从该目录页解析到章节列表，请确认输入的是百合会新站小说目录页链接（含 novel/编号）。")
                     return
                 os.makedirs(save_dir, exist_ok=True)
-                chapter_results = fetch_chapters_concurrently(chapters, max_workers=NEW_SITE_MAX_WORKERS)
+                chapter_results = fetch_chapters_concurrently(
+                    chapters, max_workers=NEW_SITE_MAX_WORKERS, cancel_event=self._cancel_event
+                )
                 if not chapter_results:
                     update_status("章节下载失败", "red")
                     show_error("下载失败", "所有章节均下载失败，请检查网络连接或稍后重试（详情见 crawl_log.log）。")
@@ -457,6 +531,7 @@ class AppApi:
                         export_txt,
                         export_epub,
                         skip_toc,
+                        cancel_event=self._cancel_event,
                     )
                 except ForumLoginRequiredError as login_err:
                     logger.info(f"需要内置网页登录：{login_err}")
@@ -467,6 +542,10 @@ class AppApi:
                     "链接格式不支持",
                     "未识别到有效的小说或帖子编号。\n\n• 新站小说：需包含 novel/编号（如 .../novel/265599）\n• 论坛帖子：需包含 thread-编号、tid=编号 或 ptid=编号",
                 )
+        except DownloadCancelledError:
+            cleanup_epub_temp_dirs(save_dir)
+            logger.warning("下载任务已手动停止。")
+            update_status("已停止下载", "orange")
         except Exception as e:
             logger.error(f"下载任务异常：{e}\n{traceback.format_exc()}")
             app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
