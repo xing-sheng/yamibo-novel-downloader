@@ -861,8 +861,8 @@
           <button class="btn btn-icon" id="btn-nav-back" title="后退">←</button>
           <button class="btn btn-icon" id="btn-nav-fwd" title="前进">→</button>
           <button class="btn btn-icon" id="btn-nav-reload" title="刷新">↻</button>
-          <button class="btn btn-nav" id="btn-nav-newsite">百合会新站</button>
-          <button class="btn btn-nav" id="btn-nav-forum">百合会论坛</button>
+          <button class="btn btn-nav" id="btn-nav-newsite">新站</button>
+          <button class="btn btn-nav" id="btn-nav-forum">论坛</button>
           <label class="toggle-chip toggle-chip-nav" id="chip-auto-fill" title="点亮后，浏览到可下载的小说目录或论坛帖子时自动替换下方 URL 输入框">
             <input type="checkbox" id="chk-auto-fill" />
             <span>自动识别填充</span>
@@ -1170,11 +1170,25 @@
       });
     }
 
-    function updateBrowserPanelUI(isOpen) {
+    function updateActiveSiteNav(url) {
+      let host = "";
+      try {
+        host = new URL(url || "").hostname.toLowerCase();
+      } catch (_) {}
+      const isForum = host.includes("bbs.yamibo.com");
+      const isNewSite = !isForum && host.includes("yamibo.com");
+      $("btn-nav-forum").classList.toggle("btn-active-pill", isForum);
+      $("btn-nav-newsite").classList.toggle("btn-active-pill", isNewSite);
+    }
+
+    function updateBrowserPanelUI(isOpen, url) {
       state.browserOpen = Boolean(isOpen);
       $("browser-toolbar").classList.toggle("open", state.browserOpen);
       $("btn-toggle-browser").classList.toggle("btn-active-pill", state.browserOpen);
       $("btn-toggle-browser").textContent = state.browserOpen ? "收起浏览" : "内置浏览";
+      if (url) {
+        updateActiveSiteNav(url);
+      }
       if (state.browserOpen) {
         syncDockHeight();
       }
@@ -1206,9 +1220,10 @@
           updateLoginUI();
           break;
         case "browser_state":
-          updateBrowserPanelUI(Boolean(ev.open));
+          updateBrowserPanelUI(Boolean(ev.open), ev.url || "");
           break;
         case "browser_url": {
+          updateActiveSiteNav(ev.url || "");
           const badge = $("page-detect-badge");
           if (ev.downloadable && ev.url) {
             const label = ev.kind === "new_site" ? "新站小说" : "论坛帖子";
@@ -1284,9 +1299,13 @@
         await window.pywebview.api.browser_reload();
       });
       $("btn-nav-newsite").addEventListener("click", async () => {
+        $("btn-nav-newsite").classList.add("btn-active-pill");
+        $("btn-nav-forum").classList.remove("btn-active-pill");
         await window.pywebview.api.browser_navigate("new_site");
       });
       $("btn-nav-forum").addEventListener("click", async () => {
+        $("btn-nav-forum").classList.add("btn-active-pill");
+        $("btn-nav-newsite").classList.remove("btn-active-pill");
         await window.pywebview.api.browser_navigate("forum");
       });
       $("chk-auto-fill").addEventListener("change", () => {
