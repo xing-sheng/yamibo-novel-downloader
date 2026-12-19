@@ -178,6 +178,33 @@ class AppApi:
         self._pending_task = None
         self._logged_in = False
         self._logged_user = get_saved_cookie_username()
+        self._browser_restored = False
+        self._config_lock = threading.Lock()
+
+    @staticmethod
+    def _is_rememberable_url(url):
+        u = (url or "").strip()
+        if not u.startswith(("http://", "https://")):
+            return False
+        low = u.lower()
+        if "action=login" in low or "action=logout" in low:
+            return False
+        return True
+
+    def _remember_browser_url(self, url):
+        if not self._is_rememberable_url(url):
+            return
+        with self._config_lock:
+            if self._config.get("last_browser_url") == url:
+                return
+            self._config["last_browser_url"] = url
+            save_config(self._config)
+
+    def _get_saved_browser_url(self):
+        saved = (self._config.get("last_browser_url") or "").strip()
+        if self._is_rememberable_url(saved):
+            return saved
+        return DEFAULT_BROWSE_URL
 
     def _bind_window(self, window):
         self._window = window
@@ -186,10 +213,19 @@ class AppApi:
             window,
             on_url_change=self._on_browser_url_change,
             on_cookies_ready=self._on_browser_cookies_ready,
-            on_state_change=notify_browser_state,
+            on_state_change=self._on_browser_state_change,
         )
 
+    def _on_browser_state_change(self, is_open, url=""):
+        with self._config_lock:
+            self._config["browser_was_open"] = bool(is_open)
+            if self._is_rememberable_url(url):
+                self._config["last_browser_url"] = url
+            save_config(self._config)
+        notify_browser_state(is_open, url)
+
     def _on_browser_url_change(self, new_url):
+        self._remember_browser_url(new_url)
         site_kind, _ = parse_yamibo_target(new_url)
         notify_browser_url(new_url, kind=site_kind or "", downloadable=bool(site_kind))
 
@@ -278,17 +314,26 @@ class AppApi:
             return {"text": ""}
 
     # === 内置分屏浏览器控制 API ===
+    def restore_browser_if_needed(self):
+        if self._browser_restored or not self._browser_panel:
+            return {"restored": False}
+        self._browser_restored = True
+        if self._config.get("browser_was_open"):
+            target = self._get_saved_browser_url()
+            self._browser_panel.open(target)
+            return {"restored": True, "url": target}
+        return {"restored": False}
+
     def toggle_browser_panel(self, url=""):
         if not self._browser_panel:
             return {"open": False}
         if self._browser_panel.is_open:
             self._browser_panel.close()
             return {"open": False}
-        target = (url or "").strip()
-        if target:
-            site_kind, normalized = parse_yamibo_target(target)
-            target = normalized if site_kind else (target if target.startswith(("http://", "https://")) else DEFAULT_BROWSE_URL)
-        self._browser_panel.open(target or DEFAULT_BROWSE_URL)
+        if self._browser_panel.current_url:
+            self._browser_panel.open()
+        else:
+            self._browser_panel.open(self._get_saved_browser_url())
         return {"open": True}
 
     def close_browser_panel(self):
@@ -596,6 +641,11 @@ def main():
         config["window_width"] = win_state["width"]
         config["window_height"] = win_state["height"]
         config["window_maximized"] = win_state["maximized"]
+        if api._browser_panel:
+            config["browser_was_open"] = bool(api._browser_panel.is_open)
+            cur_url = api._browser_panel.current_url
+            if api._is_rememberable_url(cur_url):
+                config["last_browser_url"] = cur_url
         save_config(config)
 
     window.events.resized += _on_resized

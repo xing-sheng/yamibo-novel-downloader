@@ -4,9 +4,9 @@ import threading
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_BROWSE_URL = "https://bbs.yamibo.com/forum.php"
+DEFAULT_BROWSE_URL = "https://bbs.yamibo.com/forum-49-1.html"
 NEW_SITE_HOME_URL = "https://www.yamibo.com/site/novel"
-FORUM_HOME_URL = "https://bbs.yamibo.com/forum.php"
+FORUM_HOME_URL = "https://bbs.yamibo.com/forum-49-1.html"
 
 
 class EmbeddedBrowserPanel:
@@ -72,7 +72,8 @@ class EmbeddedBrowserPanel:
         return max(180, min(int(self._dock_phys_h), max_allowed))
 
     def open(self, url=None):
-        target = (url or "").strip() or self._current_url or DEFAULT_BROWSE_URL
+        explicit_url = (url or "").strip()
+        target = explicit_url or self._current_url or DEFAULT_BROWSE_URL
 
         def _ui_open():
             import System.Drawing as Drawing
@@ -176,7 +177,9 @@ class EmbeddedBrowserPanel:
 
             self._is_open = True
             if self._ready and self._bwv.CoreWebView2 is not None:
-                if target:
+                if explicit_url and explicit_url != self._current_url:
+                    self._bwv.CoreWebView2.Navigate(explicit_url)
+                elif not self._current_url and target:
                     self._bwv.CoreWebView2.Navigate(target)
             else:
                 self._pending_url = target

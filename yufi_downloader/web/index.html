@@ -1265,7 +1265,7 @@
       $("btn-help-login").addEventListener("click", triggerBuiltinLogin);
 
       $("btn-toggle-browser").addEventListener("click", async () => {
-        await window.pywebview.api.toggle_browser_panel($("input-url").value.trim());
+        await window.pywebview.api.toggle_browser_panel();
       });
       $("btn-close-browser").addEventListener("click", async () => {
         await window.pywebview.api.close_browser_panel();
@@ -1441,6 +1441,10 @@
           appendLogLine(item.time || "", item.level || "info", item.text || "");
         }
         $("log-badge-dot").classList.remove("show");
+      }
+
+      if (window.pywebview && window.pywebview.api && window.pywebview.api.restore_browser_if_needed) {
+        await window.pywebview.api.restore_browser_if_needed();
       }
     }
 
