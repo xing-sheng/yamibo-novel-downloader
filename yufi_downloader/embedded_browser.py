@@ -1,7 +1,8 @@
 import logging
 import os
 import threading
-from urllib.parse import urlparse
+import time
+from urllib.parse import quote, urlparse
 
 logger = logging.getLogger(__name__)
 
@@ -542,6 +543,32 @@ class EmbeddedBrowserPanel:
                 _inject_and_reload()
 
         self._run_on_ui(_ui_apply)
+
+    def map_local_background_url(self, abs_path):
+        """通过 WebView2 进程内虚拟域名映射直读本地原图/动图/视频（零端口、零压缩、无 2MB 限制）。"""
+        if os.name != "nt" or not abs_path or not os.path.isfile(abs_path):
+            return ""
+        folder_abs = os.path.dirname(os.path.abspath(abs_path))
+        filename = os.path.basename(abs_path)
+        result_box = {"url": ""}
+
+        def _ui_map():
+            _, ui_wv = self._get_form_and_ui_wv()
+            if ui_wv is None or ui_wv.CoreWebView2 is None:
+                return
+            try:
+                from Microsoft.Web.WebView2.Core import CoreWebView2HostResourceAccessKind
+                ui_wv.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                    "yufi-bg.local",
+                    folder_abs,
+                    CoreWebView2HostResourceAccessKind.Allow,
+                )
+                result_box["url"] = f"https://yufi-bg.local/{quote(filename)}?t={int(time.time() * 1000)}"
+            except Exception as e:
+                logger.warning(f"设置 WebView2 背景虚拟路径映射失败：{e}")
+
+        self._run_on_ui(_ui_map)
+        return result_box["url"]
 
     def close(self):
         def _ui_close():
