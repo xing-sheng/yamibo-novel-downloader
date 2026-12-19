@@ -1,4 +1,4 @@
-# 百合会小说下载器 (yufi 4.2)
+# 百合会小说下载器 (yufi 5.0)
 
 支持从百合会新站（`www.yamibo.com/novel/...`）与百合会论坛（`bbs.yamibo.com`）下载小说，支持导出 **TXT** 与 **EPUB**（含原图封面与插图）。
 
@@ -8,14 +8,17 @@
 
 ```text
 .
-├── yufi_downloader/         # 核心程序包（v4.2 模块化架构）
-│   ├── app.py               # pywebview 窗口托管、内置网页登录与 API 桥接
+├── yufi_downloader/         # 核心程序包（v5.0 模块化架构）
+│   ├── app.py               # pywebview 窗口托管、内置网页登录、自定义背景流式加载与 API 桥接
+│   ├── embedded_browser.py  # 上下分屏双标签 Edge WebView2 内置浏览器（新站 / 论坛）
 │   ├── web/index.html       # 真半透明毛玻璃响应式前端界面（WebView2）
 │   ├── constants.py         # 版本号、帮助文案等常量
-│   ├── login.py             # 论坛纯 HTTP 静默登录、Cookie 持久化与 WebView2 Cookie 提取
-│   ├── forum.py             # 论坛纯 HTTP 高速爬取、目录精确提取与原图下载
-│   ├── new_site.py          # 新站并发章节爬取
-│   ├── epub_builder.py      # EPUB 压缩打包模块
+│   ├── login.py             # 论坛纯 HTTP 静默登录、多账号 Cookie 持久化与 WebView2 注入
+│   ├── forum.py             # 论坛纯 HTTP 高速爬取、智能目录识别与原图下载
+│   ├── new_site.py          # 新站并发章节爬取与元数据/封面解析
+│   ├── text_cleaner.py      # HTML 语义正文提取、逐章智能标题去重与 TXT 排版
+│   ├── epub_builder.py      # 结构化 EPUB 压缩打包模块
+│   ├── library.py           # 内置真实目录书库管理与智能追更检测
 │   ├── error_messages.py    # 统一中文错误分类与友好提示
 │   ├── ui_bridge.py         # 线程安全事件推送与确认弹窗桥接
 │   ├── utils.py             # 链接归一化、通用工具与配置读写

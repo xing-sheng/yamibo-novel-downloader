@@ -1693,7 +1693,7 @@
     <div class="modal-card help-card">
       <div class="modal-header">
         <div class="modal-title info">ℹ 使用帮助与设置</div>
-        <span class="help-version-badge" id="help-version-badge">yufi-4.2</span>
+        <span class="help-version-badge" id="help-version-badge">yufi-5.0</span>
       </div>
       <div class="help-body">
         <div class="help-section">
@@ -3141,7 +3141,7 @@
       if (!data) return;
 
       document.title = data.title || "百合会小说下载器";
-      $("help-version-badge").textContent = data.title || "yufi-4.2";
+      $("help-version-badge").textContent = data.title || "yufi-5.0";
       state.saveDir = data.config.save_dir || "";
       state.loggedIn = Boolean(data.logged_in);
       state.loggedUser = data.logged_user || "";

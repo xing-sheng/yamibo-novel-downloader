@@ -24,10 +24,16 @@ def resource_path(relative_path):
     return os.path.join(os.path.abspath('.'), relative_path)
 
 
+def _get_config_path():
+    base_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
+    return os.path.join(base_dir, CONFIG_FILE)
+
+
 def load_config():
-    if os.path.exists(CONFIG_FILE):
+    cfg_path = _get_config_path()
+    if os.path.exists(cfg_path):
         try:
-            with open(CONFIG_FILE, 'r', encoding='utf-8') as f:
+            with open(cfg_path, 'r', encoding='utf-8') as f:
                 data = json.load(f)
                 if isinstance(data, dict):
                     # 自动清理历史遗留的明文账号/密码字段，提升本地安全性
@@ -46,7 +52,7 @@ def load_config():
 
 def save_config(config):
     clean = {k: v for k, v in (config or {}).items() if k not in ("username", "password")}
-    with open(CONFIG_FILE, 'w', encoding='utf-8') as f:
+    with open(_get_config_path(), 'w', encoding='utf-8') as f:
         json.dump(clean, f, ensure_ascii=False, indent=2)
 
 
