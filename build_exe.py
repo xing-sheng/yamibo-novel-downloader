@@ -1,5 +1,4 @@
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -18,10 +17,6 @@ WEB_DIR = Path(PACKAGE_NAME) / "web"
 ONE_FILE = True
 WINDOWED = True
 CLEAN_BUILD = True
-
-# Browser drivers are expected beside the final exe by the downloader.
-COPY_DRIVER_FILES = True
-DRIVER_FILES = ["msedgedriver.exe", "chromedriver.exe"]
 
 
 def project_root():
@@ -62,19 +57,6 @@ def build_command(root):
     return cmd
 
 
-def copy_driver_files(root):
-    if not COPY_DRIVER_FILES:
-        return
-
-    dist_dir = root / "dist"
-    dist_dir.mkdir(exist_ok=True)
-    for filename in DRIVER_FILES:
-        source = root / filename
-        if source.exists():
-            shutil.copy2(source, dist_dir / filename)
-            print(f"copied driver: {filename}")
-
-
 def main():
     root = project_root()
     os.chdir(root)
@@ -87,7 +69,6 @@ def main():
     print("build command:")
     print(" ".join(f'"{part}"' if " " in str(part) else str(part) for part in cmd))
     subprocess.run(cmd, check=True)
-    copy_driver_files(root)
 
     exe_path = root / "dist" / f"{APP_NAME}.exe"
     print(f"done: {exe_path}")

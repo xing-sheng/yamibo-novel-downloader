@@ -1,27 +1,35 @@
 import base64
 import ctypes
+import json
 import logging
 import mimetypes
 import os
 import sys
 import threading
+import time
 import traceback
 
 import webview
 
 from .constants import APP_DISPLAY_NAME, HELP_TEXT, NEW_SITE_MAX_WORKERS
-from .driver_update import (
-    auto_check_driver_on_startup,
-    get_local_driver_version,
-    set_browser_paths,
-    start_manual_driver_update,
-)
 from .epub_builder import build_epub
 from .error_messages import format_user_error
 from .forum import handle_forum_url
+from .login import (
+    FORUM_LOGIN_URL,
+    ForumLoginRequiredError,
+    check_forum_session,
+    clear_saved_cookies,
+    create_forum_session,
+    extract_cookies_from_webview,
+    get_saved_cookie_username,
+    has_auth_cookie,
+    save_cookie_dict,
+)
 from .new_site import download_new_site_cover, fetch_chapters_concurrently, get_chapter_links
 from .ui_bridge import (
     bind_web_window,
+    notify_login_state,
     notify_task_state,
     resolve_confirm,
     show_error,
@@ -131,74 +139,147 @@ def read_clipboard_text():
 
 
 class AppApi:
-    def __init__(self, config):
+    def __init__(self, config, html_content):
         self._config = config
+        self._html_content = html_content
         self._window = None
         self._download_thread = None
         self._lock = threading.Lock()
-        set_browser_paths(config.get("chrome_path", ""), config.get("edge_path", ""))
+        self._in_login_mode = False
+        self._login_cancel_event = threading.Event()
+        self._pending_task = None
+        self._draft_url = ""
+        self._logged_in = False
+        self._logged_user = get_saved_cookie_username()
 
     def _bind_window(self, window):
         self._window = window
         bind_web_window(window)
 
+    def _on_page_loaded(self):
+        """当窗口处于内置登录模式时，向百合会登录页注入返回浮条并自动填充已有账号密码。"""
+        if not self._in_login_mode or self._window is None:
+            return
+        cur_url = self._window.get_current_url() or ""
+        if "yamibo.com" not in cur_url:
+            return
+
+        u_json = json.dumps(self._config.get("username", ""), ensure_ascii=False)
+        p_json = json.dumps(self._config.get("password", ""), ensure_ascii=False)
+        inject_js = f"""
+        (function() {{
+          if (!document.getElementById('yufi-login-banner')) {{
+            const bar = document.createElement('div');
+            bar.id = 'yufi-login-banner';
+            bar.style.cssText = [
+              'position:fixed', 'top:0', 'left:0', 'right:0', 'z-index:2147483647',
+              'display:flex', 'align-items:center', 'justify-content:space-between', 'gap:12px',
+              'padding:10px 16px', 'background:rgba(16,22,38,0.88)',
+              'backdrop-filter:blur(10px)', 'color:#fff',
+              'font-family:"Microsoft YaHei UI",sans-serif', 'font-size:13px',
+              'border-bottom:1px solid rgba(255,255,255,0.22)',
+              'box-shadow:0 4px 16px rgba(0,0,0,0.3)'
+            ].join(';');
+            const tip = document.createElement('span');
+            tip.textContent = '百合会内置登录 — 登录成功后将自动保存状态并返回下载器';
+            const btn = document.createElement('button');
+            btn.textContent = '← 返回下载器';
+            btn.style.cssText = [
+              'padding:5px 12px', 'border-radius:7px', 'cursor:pointer',
+              'border:1px solid rgba(255,255,255,0.45)',
+              'background:rgba(76,141,255,0.85)', 'color:#fff',
+              'font-family:inherit', 'font-size:12px', 'font-weight:600'
+            ].join(';');
+            btn.onclick = function() {{
+              if (window.pywebview && window.pywebview.api) {{
+                window.pywebview.api.cancel_builtin_login();
+              }}
+            }};
+            bar.appendChild(tip);
+            bar.appendChild(btn);
+            document.body.prepend(bar);
+            document.body.style.paddingTop = '48px';
+          }}
+          const u = {u_json};
+          const p = {p_json};
+          const uInput = document.querySelector("form[name='login'] input[name='username']");
+          const pInput = document.querySelector("form[name='login'] input[name='password']");
+          if (u && uInput && !uInput.value) uInput.value = u;
+          if (p && pInput && !pInput.value) pInput.value = p;
+          const keep = document.querySelector("form[name='login'] input[name='cookietime']");
+          if (keep && !keep.checked) keep.checked = true;
+        }})();
+        """
+        try:
+            self._window.evaluate_js(inject_js)
+        except Exception as e:
+            logger.debug(f"注入内置登录浮条跳过：{e}")
+
+    def _restore_main_ui(self, status_msg=None, status_color="green", resume_pending=False):
+        self._in_login_mode = False
+        pending = self._pending_task if resume_pending else None
+        self._pending_task = None
+
+        if self._window is not None:
+            self._window.load_html(self._html_content)
+
+        def _post_restore():
+            time.sleep(0.45)
+            notify_login_state(self._logged_in, self._logged_user)
+            if status_msg:
+                update_status(status_msg, status_color)
+            if pending:
+                self.start_download(pending)
+
+        threading.Thread(target=_post_restore, daemon=True).start()
+
+    def _start_login_watcher(self):
+        self._login_cancel_event.clear()
+
+        def _watch():
+            while self._in_login_mode and not self._login_cancel_event.is_set():
+                time.sleep(0.6)
+                if not self._in_login_mode or self._window is None:
+                    break
+                cur_url = self._window.get_current_url() or ""
+                if "yamibo.com" not in cur_url:
+                    continue
+                cookie_map = extract_cookies_from_webview(self._window)
+                if has_auth_cookie(cookie_map):
+                    save_cookie_dict(cookie_map, username=self._config.get("username", ""))
+                    session = create_forum_session()
+                    ok, logged_user = check_forum_session(session)
+                    if ok:
+                        self._logged_in = True
+                        self._logged_user = logged_user or self._config.get("username", "")
+                        logger.info(f"内置网页登录成功：{self._logged_user}")
+                        self._restore_main_ui(
+                            status_msg=f"论坛已登录：{self._logged_user}" if self._logged_user else "论坛已登录（Cookie 已保存）",
+                            status_color="green",
+                            resume_pending=True,
+                        )
+                        return
+
+        threading.Thread(target=_watch, daemon=True).start()
+
     def get_init_state(self):
-        browser = self._config.get("selected_browser", "edge")
         return {
             "title": APP_DISPLAY_NAME,
             "help_text": HELP_TEXT,
             "config": dict(self._config),
-            "driver_version": get_local_driver_version(browser),
+            "draft_url": self._draft_url,
+            "logged_in": self._logged_in,
+            "logged_user": self._logged_user,
             "bg_data_uri": load_background_data_uri(),
         }
 
     def save_preferences(self, prefs):
         if isinstance(prefs, dict):
+            if "draft_url" in prefs:
+                self._draft_url = str(prefs.pop("draft_url") or "")
             self._config.update(prefs)
-            set_browser_paths(self._config.get("chrome_path", ""), self._config.get("edge_path", ""))
             save_config(self._config)
         return {"ok": True}
-
-    def switch_browser(self, browser_type):
-        browser_type = "chrome" if browser_type == "chrome" else "edge"
-        self._config["selected_browser"] = browser_type
-        save_config(self._config)
-        auto_check_driver_on_startup(browser_type)
-        return {
-            "chrome_path": self._config.get("chrome_path", ""),
-            "edge_path": self._config.get("edge_path", ""),
-            "driver_version": get_local_driver_version(browser_type),
-        }
-
-    def select_browser_path(self, browser_type):
-        if not self._window:
-            return {"path": ""}
-        if browser_type == "chrome":
-            file_types = ("Chrome 浏览器 (chrome.exe)", "所有文件 (*.*)")
-        else:
-            file_types = ("Edge 浏览器 (msedge.exe)", "所有文件 (*.*)")
-        result = self._window.create_file_dialog(
-            webview.FileDialog.OPEN,
-            allow_multiple=False,
-            file_types=file_types,
-        )
-        if result and len(result) > 0:
-            chosen = result[0]
-            key = "chrome_path" if browser_type == "chrome" else "edge_path"
-            self._config[key] = chosen
-            set_browser_paths(self._config.get("chrome_path", ""), self._config.get("edge_path", ""))
-            save_config(self._config)
-            auto_check_driver_on_startup(browser_type)
-            return {"path": chosen}
-        return {"path": ""}
-
-    def reset_browser_path(self, browser_type):
-        key = "chrome_path" if browser_type == "chrome" else "edge_path"
-        self._config[key] = ""
-        set_browser_paths(self._config.get("chrome_path", ""), self._config.get("edge_path", ""))
-        save_config(self._config)
-        auto_check_driver_on_startup(browser_type)
-        return {"path": ""}
 
     def select_download_dir(self):
         if not self._window:
@@ -217,10 +298,45 @@ class AppApi:
         except Exception:
             return {"text": ""}
 
-    def update_driver(self, browser_type=None):
-        browser_type = browser_type or self._config.get("selected_browser", "edge")
-        started = start_manual_driver_update(browser_type)
-        return {"started": started}
+    def open_builtin_login(self, draft_url="", username="", password=""):
+        if not self._window:
+            return {"ok": False}
+        if draft_url:
+            self._draft_url = draft_url.strip()
+        if username:
+            self._config["username"] = username.strip()
+        if password:
+            self._config["password"] = password.strip()
+        if username or password:
+            save_config(self._config)
+        self._enter_builtin_login(pending_task=None)
+        return {"ok": True}
+
+    def _enter_builtin_login(self, pending_task=None):
+        if not self._window:
+            return
+        self._pending_task = pending_task
+        self._in_login_mode = True
+        self._window.load_url(FORUM_LOGIN_URL)
+        self._start_login_watcher()
+
+    def cancel_builtin_login(self):
+        self._login_cancel_event.set()
+        self._restore_main_ui(status_msg="已返回下载器", status_color="green", resume_pending=False)
+        return {"ok": True}
+
+    def logout_forum(self):
+        clear_saved_cookies()
+        self._logged_in = False
+        self._logged_user = ""
+        try:
+            if self._window is not None:
+                self._window.clear_cookies()
+        except Exception:
+            pass
+        notify_login_state(False, "")
+        update_status("已清除论坛登录态")
+        return {"ok": True}
 
     def resolve_confirm(self, req_id, ok):
         resolve_confirm(req_id, ok)
@@ -232,11 +348,10 @@ class AppApi:
         save_dir = (payload.get("save_dir") or self._config.get("save_dir") or "").strip()
         username = (payload.get("username") or "").strip()
         password = (payload.get("password") or "").strip()
-        browser_type = payload.get("selected_browser") or self._config.get("selected_browser", "edge")
         export_txt = bool(payload.get("output_txt", True))
         export_epub = bool(payload.get("output_epub", False))
-        hide_browser = bool(payload.get("hide_browser", False))
         skip_toc = bool(payload.get("skip_toc_detection", False))
+        self._draft_url = url
 
         if not url:
             show_error("缺少链接", "请先粘贴要下载的小说 URL。")
@@ -257,25 +372,41 @@ class AppApi:
                 "save_dir": save_dir,
                 "username": username,
                 "password": password,
-                "selected_browser": browser_type,
                 "output_txt": export_txt,
                 "output_epub": export_epub,
-                "hide_browser": hide_browser,
                 "skip_toc_detection": skip_toc,
             })
             save_config(self._config)
 
             notify_task_state(True)
             update_status("任务启动中...")
+            task_snapshot = {
+                "url": url,
+                "save_dir": save_dir,
+                "username": username,
+                "password": password,
+                "output_txt": export_txt,
+                "output_epub": export_epub,
+                "skip_toc_detection": skip_toc,
+            }
             self._download_thread = threading.Thread(
                 target=self._run_download_task,
-                args=(url, save_dir, username, password, browser_type, hide_browser, export_txt, export_epub, skip_toc),
+                args=(task_snapshot,),
                 daemon=True,
             )
             self._download_thread.start()
         return {"started": True}
 
-    def _run_download_task(self, url, save_dir, username, password, browser_type, hide_browser, export_txt, export_epub, skip_toc):
+    def _run_download_task(self, task):
+        url = task["url"]
+        save_dir = task["save_dir"]
+        username = task["username"]
+        password = task["password"]
+        export_txt = task["output_txt"]
+        export_epub = task["output_epub"]
+        skip_toc = task["skip_toc_detection"]
+        need_builtin_login = False
+
         try:
             site_kind, target_url = parse_yamibo_target(url)
             if site_kind == "new_site":
@@ -317,23 +448,19 @@ class AppApi:
                 update_status("下载完成！")
 
             elif site_kind == "forum":
-                if not username or not password:
-                    update_status("用户名/密码为空", "red")
-                    show_error("缺少账号信息", "下载百合会论坛文章需要填写用户名和密码。")
-                    return
-                handle_forum_url(
-                    target_url,
-                    save_dir,
-                    username,
-                    password,
-                    browser_type,
-                    self._config.get("chrome_path", ""),
-                    self._config.get("edge_path", ""),
-                    hide_browser,
-                    export_txt,
-                    export_epub,
-                    skip_toc,
-                )
+                try:
+                    handle_forum_url(
+                        target_url,
+                        save_dir,
+                        username,
+                        password,
+                        export_txt,
+                        export_epub,
+                        skip_toc,
+                    )
+                except ForumLoginRequiredError as login_err:
+                    logger.info(f"需要内置网页登录：{login_err}")
+                    need_builtin_login = True
             else:
                 update_status("不支持的URL格式", "red")
                 show_error(
@@ -345,7 +472,6 @@ class AppApi:
             app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
             err_title, status_short, err_dialog = format_user_error(
                 e,
-                browser_type=browser_type,
                 log_path=os.path.join(app_dir, "crawl_log.log"),
                 stage="download",
             )
@@ -356,6 +482,9 @@ class AppApi:
             with self._lock:
                 self._download_thread = None
 
+        if need_builtin_login:
+            self._enter_builtin_login(pending_task=task)
+
 
 def main():
     init_logger()
@@ -365,8 +494,8 @@ def main():
         except Exception:
             pass
     config = load_config()
-    api = AppApi(config)
     html_content = load_ui_html()
+    api = AppApi(config, html_content)
     icon_path = get_app_icon_path()
     app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
     storage_dir = os.path.join(app_dir, ".webview_data")
@@ -410,6 +539,7 @@ def main():
         win_state["maximized"] = False
 
     def _on_closing():
+        api._login_cancel_event.set()
         try:
             if not win_state["maximized"]:
                 cur_w = int(window.width)
@@ -428,10 +558,18 @@ def main():
     window.events.maximized += _on_maximized
     window.events.restored += _on_restored
     window.events.closing += _on_closing
+    window.events.loaded += api._on_page_loaded
 
     def _on_started():
-        browser = config.get("selected_browser", "edge")
-        auto_check_driver_on_startup(browser)
+        # 启动后后台静默检查本地 Cookie 是否有效
+        def _check_cookie():
+            session = create_forum_session()
+            ok, logged_user = check_forum_session(session)
+            api._logged_in = ok
+            api._logged_user = logged_user if ok else ""
+            notify_login_state(ok, api._logged_user)
+
+        threading.Thread(target=_check_cookie, daemon=True).start()
 
     webview.start(
         func=_on_started,

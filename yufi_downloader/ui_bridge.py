@@ -33,14 +33,6 @@ def update_status(text, color="green"):
     emit_event("status", {"text": clean_text, "color": color})
 
 
-def update_progress(value, text):
-    try:
-        pct = max(0.0, min(1.0, float(value)))
-    except Exception:
-        pct = 0.0
-    emit_event("driver_progress", {"value": pct, "text": str(text)})
-
-
 def show_error(title, message):
     emit_event("dialog", {"level": "error", "title": str(title), "message": str(message)})
 
@@ -49,12 +41,8 @@ def show_info(title, message):
     emit_event("dialog", {"level": "info", "title": str(title), "message": str(message)})
 
 
-def notify_driver_version(browser_type, version):
-    emit_event("driver_version", {"browser": browser_type, "version": version})
-
-
-def notify_driver_updating(active):
-    emit_event("driver_updating", {"active": bool(active)})
+def notify_login_state(logged_in, username=""):
+    emit_event("login_state", {"logged_in": bool(logged_in), "username": username or ""})
 
 
 def notify_task_state(running):

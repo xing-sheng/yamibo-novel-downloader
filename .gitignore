@@ -3,8 +3,9 @@
 venv/
 env/
 
-# Sensitive local config & runtime files (contains account credentials!)
+# Sensitive local config, cookies & runtime files (contains account credentials!)
 config.json
+forum_cookies.json
 *.log
 crawl_log.log
 
