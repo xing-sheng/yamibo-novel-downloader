@@ -49,6 +49,7 @@ class EmbeddedBrowserPanel:
         }
         self._active_tab = "forum"
         self._is_open = False
+        self._suspended = False
         self._dock_phys_h = 285
         self._saved_form_size = None
         self._expanded_for_browser = False
@@ -222,6 +223,7 @@ class EmbeddedBrowserPanel:
             self._expand_window_if_needed(form)
             splitter = self._ensure_splitter(form)
 
+            self._suspended = False
             self._active_tab = tab_key
             tab = self._tabs[tab_key]
             initial_url = explicit_url or tab["url"] or tab["pending_url"] or TAB_DEFAULTS[tab_key]
@@ -282,6 +284,7 @@ class EmbeddedBrowserPanel:
             ui_wv.Dock = WinForms.DockStyle.Fill
             ui_wv.BringToFront()
             self._is_open = False
+            self._suspended = False
 
             if self._expanded_for_browser and self._saved_form_size and form.WindowState == WinForms.FormWindowState.Normal:
                 w, h = self._saved_form_size
@@ -293,12 +296,64 @@ class EmbeddedBrowserPanel:
 
         self._run_on_ui(_ui_close)
 
+    def suspend_for_overlay(self):
+        """打开书库等全区毛玻璃面板时临时隐藏上方浏览器（保留标签页与滚动位置）。"""
+        if not self._is_open or self._suspended:
+            return False
+
+        def _ui_suspend():
+            import System.Windows.Forms as WinForms
+
+            form, ui_wv = self._get_form_and_ui_wv()
+            if form is None or ui_wv is None:
+                return
+            for tab in self._tabs.values():
+                if tab["wv"] is not None:
+                    tab["wv"].Visible = False
+            if self._splitter is not None:
+                self._splitter.Visible = False
+            ui_wv.Dock = WinForms.DockStyle.Fill
+            ui_wv.BringToFront()
+            self._suspended = True
+
+        self._run_on_ui(_ui_suspend)
+        return True
+
+    def resume_after_overlay(self):
+        """收起书库面板后无缝恢复先前展开的内置浏览器标签页。"""
+        if not self._suspended:
+            return False
+
+        def _ui_resume():
+            import System.Windows.Forms as WinForms
+
+            form, ui_wv = self._get_form_and_ui_wv()
+            self._suspended = False
+            if form is None or ui_wv is None or not self._is_open:
+                return
+            tab = self._tabs.get(self._active_tab)
+            if tab is None or tab["wv"] is None:
+                return
+            splitter = self._ensure_splitter(form)
+            for key, t in self._tabs.items():
+                if t["wv"] is not None:
+                    t["wv"].Visible = (key == self._active_tab)
+            ui_wv.Dock = WinForms.DockStyle.Bottom
+            ui_wv.Height = self._compute_dock_pixels(form)
+            splitter.Visible = True
+            ui_wv.SendToBack()
+            splitter.BringToFront()
+            tab["wv"].BringToFront()
+
+        self._run_on_ui(_ui_resume)
+        return True
+
     def set_dock_height(self, physical_height):
         try:
             self._dock_phys_h = max(160, min(720, int(physical_height)))
         except (TypeError, ValueError):
             return
-        if not self._is_open:
+        if not self._is_open or self._suspended:
             return
 
         def _ui_resize():

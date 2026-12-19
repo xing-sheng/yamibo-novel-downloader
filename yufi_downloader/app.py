@@ -19,6 +19,17 @@ from .embedded_browser import (
 from .epub_builder import build_epub
 from .error_messages import format_user_error
 from .forum import handle_forum_url
+from .library import (
+    create_folder as lib_create_folder,
+    delete_books as lib_delete_books,
+    delete_folder as lib_delete_folder,
+    move_books as lib_move_books,
+    open_book_file as lib_open_book_file,
+    record_download as lib_record_download,
+    rename_folder as lib_rename_folder,
+    reveal_in_explorer as lib_reveal_in_explorer,
+    scan_library as lib_scan_library,
+)
 from .login import (
     FORUM_LOGIN_URL,
     ForumLoginRequiredError,
@@ -37,6 +48,7 @@ from .ui_bridge import (
     get_ui_snapshot,
     notify_browser_state,
     notify_browser_url,
+    notify_library_updated,
     notify_login_state,
     notify_task_state,
     resolve_confirm,
@@ -428,6 +440,128 @@ class AppApi:
         resolve_confirm(req_id, ok)
         return {"ok": True}
 
+    def set_library_open(self, is_open):
+        if not self._browser_panel:
+            return {"ok": True, "browser_suspended": False}
+        if is_open:
+            suspended = self._browser_panel.suspend_for_overlay()
+            return {"ok": True, "browser_suspended": bool(suspended)}
+        resumed = self._browser_panel.resume_after_overlay()
+        return {"ok": True, "browser_resumed": bool(resumed)}
+
+    def _get_save_dir(self):
+        return (self._config.get("save_dir") or "").strip()
+
+    def library_list(self, rel_dir="", query="", sort_by="mtime"):
+        try:
+            return lib_scan_library(self._get_save_dir(), rel_dir=rel_dir, query=query, sort_by=sort_by)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def library_create_folder(self, parent_rel_dir="", folder_name=""):
+        try:
+            return lib_create_folder(self._get_save_dir(), parent_rel_dir, folder_name)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def library_rename_folder(self, rel_dir="", new_name=""):
+        try:
+            return lib_rename_folder(self._get_save_dir(), rel_dir, new_name)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def library_delete_folder(self, rel_dir=""):
+        try:
+            return lib_delete_folder(self._get_save_dir(), rel_dir)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def library_move_books(self, rel_paths=None, target_rel_dir=""):
+        try:
+            return lib_move_books(self._get_save_dir(), rel_paths or [], target_rel_dir)
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def library_delete_books(self, rel_paths=None):
+        try:
+            return lib_delete_books(self._get_save_dir(), rel_paths or [])
+        except Exception as e:
+            return {"ok": False, "error": str(e)}
+
+    def library_open_file(self, rel_path=""):
+        try:
+            return lib_open_book_file(self._get_save_dir(), rel_path)
+        except Exception as e:
+            show_error("打开失败", str(e))
+            return {"ok": False, "error": str(e)}
+
+    def library_reveal(self, rel_path=""):
+        try:
+            return lib_reveal_in_explorer(self._get_save_dir(), rel_path)
+        except Exception as e:
+            show_error("定位失败", str(e))
+            return {"ok": False, "error": str(e)}
+
+    def library_open_source(self, url=""):
+        if not self._browser_panel or not url:
+            return {"ok": False}
+        self._browser_panel.open(url)
+        return {"ok": True}
+
+    def library_update_book(self, payload):
+        payload = payload or {}
+        url = (payload.get("source_url") or "").strip()
+        rel_dir = (payload.get("rel_dir") or "").strip()
+        rel_paths = payload.get("rel_paths") or []
+        formats = payload.get("formats") or []
+        save_dir = self._get_save_dir()
+
+        if not url:
+            show_error("缺少原链接", "这本书没有记录原始链接（可能是旧版本下载的文件），请打开原帖手动下载。")
+            return {"started": False}
+        if not save_dir or not os.path.isdir(save_dir):
+            show_error("未选择保存位置", "请先选择有效的保存文件夹。")
+            return {"started": False}
+
+        target_dir = os.path.abspath(os.path.join(save_dir, rel_dir)) if rel_dir else os.path.abspath(save_dir)
+        if os.path.commonpath([os.path.abspath(save_dir), target_dir]) != os.path.abspath(save_dir):
+            show_error("路径无效", "目标目录超出保存目录范围。")
+            return {"started": False}
+
+        old_abs_paths = [
+            os.path.abspath(os.path.join(save_dir, rp))
+            for rp in rel_paths
+            if rp
+        ]
+        ext_set = {str(e).lower() for e in formats}
+        export_txt = ("txt" in ext_set) if ext_set else bool(self._config.get("output_txt", True))
+        export_epub = ("epub" in ext_set) if ext_set else bool(self._config.get("output_epub", False))
+        skip_toc = bool(self._config.get("skip_toc_detection", False))
+
+        with self._lock:
+            if self._download_thread and self._download_thread.is_alive():
+                show_info("提示", "已有下载任务正在运行中，请等待当前任务完成。")
+                return {"started": False}
+
+            self._cancel_event.clear()
+            notify_task_state(True)
+            update_status("正在更新小说...")
+            task_snapshot = {
+                "url": url,
+                "save_dir": target_dir,
+                "output_txt": export_txt,
+                "output_epub": export_epub,
+                "skip_toc_detection": skip_toc,
+                "replace_old_paths": old_abs_paths,
+            }
+            self._download_thread = threading.Thread(
+                target=self._run_download_task,
+                args=(task_snapshot,),
+                daemon=True,
+            )
+            self._download_thread.start()
+        return {"started": True}
+
     def start_download(self, payload):
         payload = payload or {}
         url = (payload.get("url") or "").strip()
@@ -483,6 +617,7 @@ class AppApi:
         export_txt = task["output_txt"]
         export_epub = task["output_epub"]
         skip_toc = task["skip_toc_detection"]
+        replace_old_paths = task.get("replace_old_paths")
         need_builtin_login = False
 
         try:
@@ -507,11 +642,13 @@ class AppApi:
                 )
                 downloaded_chapter_titles = [item["title"] for item in chapter_results]
                 book_title = next((item["book_title"] for item in chapter_results if item.get("book_title")), "未命名小说")
+                saved_files = []
 
                 if export_txt:
                     txt_path = os.path.join(save_dir, f"{clean_filename(book_title)}.txt")
                     with open(txt_path, "w", encoding="utf-8") as f:
                         f.write(novel_text.strip())
+                    saved_files.append(txt_path)
 
                 if export_epub:
                     epub_path = os.path.join(save_dir, f"{clean_filename(book_title)}.epub")
@@ -525,11 +662,24 @@ class AppApi:
                         cover_image_path=cover_image_path,
                     )
                     cleanup_epub_temp_dirs(save_dir)
+                    saved_files.append(epub_path)
+
+                lib_record_download(
+                    target_dir=save_dir,
+                    source_url=target_url,
+                    site_kind="new_site",
+                    title=book_title,
+                    author="",
+                    saved_paths=saved_files,
+                    chapter_count=len(downloaded_chapter_titles),
+                    replace_old_paths=replace_old_paths,
+                )
+                notify_library_updated()
                 update_status("下载完成！")
 
             elif site_kind == "forum":
                 try:
-                    handle_forum_url(
+                    forum_res = handle_forum_url(
                         target_url,
                         save_dir,
                         export_txt,
@@ -537,6 +687,18 @@ class AppApi:
                         skip_toc,
                         cancel_event=self._cancel_event,
                     )
+                    if isinstance(forum_res, dict) and forum_res.get("saved_files"):
+                        lib_record_download(
+                            target_dir=save_dir,
+                            source_url=target_url,
+                            site_kind="forum",
+                            title=forum_res.get("title", ""),
+                            author=forum_res.get("author", ""),
+                            saved_paths=forum_res.get("saved_files"),
+                            chapter_count=forum_res.get("chapter_count"),
+                            replace_old_paths=replace_old_paths,
+                        )
+                        notify_library_updated()
                 except ForumLoginRequiredError as login_err:
                     logger.info(f"需要内置网页登录：{login_err}")
                     need_builtin_login = True

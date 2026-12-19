@@ -826,6 +826,488 @@
       gap: 8px;
     }
 
+    /* 右上角悬浮「书库」按钮 */
+    .top-library-btn {
+      position: fixed;
+      top: 12px;
+      right: 14px;
+      z-index: 15;
+      height: 30px;
+      padding: 0 12px;
+    }
+
+    .top-library-btn.hidden {
+      display: none;
+    }
+
+    /* 上半区毛玻璃书库管理面板（展开时底部下载器控制栏保持不动） */
+    .library-panel {
+      display: none;
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      margin-bottom: 10px;
+      border-radius: 16px;
+      background: rgba(12, 16, 28, 0.72);
+      backdrop-filter: blur(14px) saturate(135%);
+      -webkit-backdrop-filter: blur(14px) saturate(135%);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .library-panel.open {
+      display: flex;
+    }
+
+    .lib-header {
+      padding: 9px 12px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .lib-breadcrumbs {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 4px;
+      min-width: 0;
+      font-size: 12.5px;
+      font-weight: 600;
+    }
+
+    .lib-crumb {
+      padding: 3px 8px;
+      border-radius: 7px;
+      color: rgba(235, 244, 255, 0.88);
+      cursor: pointer;
+      transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+    }
+
+    .lib-crumb:hover {
+      background: rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+    }
+
+    .lib-crumb.active {
+      color: #a9ccff;
+      background: rgba(76, 141, 255, 0.20);
+    }
+
+    .lib-crumb.drag-over {
+      background: rgba(76, 141, 255, 0.62);
+      color: #ffffff;
+      box-shadow: 0 0 0 1.5px rgba(195, 224, 255, 0.92);
+    }
+
+    .lib-crumb-sep {
+      color: rgba(255, 255, 255, 0.42);
+      font-size: 11px;
+    }
+
+    .lib-tools {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .lib-search {
+      width: 168px;
+      height: 26px;
+      padding: 0 9px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.30);
+      background: rgba(10, 14, 24, 0.56);
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 12px;
+      outline: none;
+      user-select: text;
+    }
+
+    .lib-search:focus {
+      border-color: rgba(130, 182, 255, 0.85);
+      background: rgba(10, 14, 24, 0.74);
+    }
+
+    .lib-search::placeholder {
+      color: rgba(255, 255, 255, 0.56);
+    }
+
+    .lib-sort {
+      height: 26px;
+      padding: 0 7px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.30);
+      background: rgba(18, 24, 40, 0.68);
+      color: #ffffff;
+      font-family: inherit;
+      font-size: 11.5px;
+      outline: none;
+      cursor: pointer;
+    }
+
+    .lib-sort option {
+      background: #1a2134;
+      color: #ffffff;
+    }
+
+    .lib-batch-bar {
+      display: none;
+      padding: 6px 12px;
+      background: rgba(58, 128, 255, 0.22);
+      border-bottom: 1px solid rgba(155, 196, 255, 0.28);
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+    }
+
+    .lib-batch-bar.open {
+      display: flex;
+    }
+
+    .lib-batch-left,
+    .lib-batch-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .lib-body {
+      flex: 1;
+      min-height: 0;
+      overflow-y: auto;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .lib-body::-webkit-scrollbar {
+      width: 6px;
+    }
+
+    .lib-body::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.24);
+      border-radius: 99px;
+    }
+
+    .lib-folders-grid {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    .lib-folder-card {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 10px;
+      border-radius: 10px;
+      background: rgba(26, 36, 58, 0.62);
+      border: 1px solid rgba(255, 255, 255, 0.26);
+      color: #ffffff;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+    }
+
+    .lib-folder-card:hover {
+      background: rgba(40, 56, 88, 0.78);
+      border-color: rgba(190, 220, 255, 0.72);
+    }
+
+    .lib-folder-card.drag-over {
+      background: rgba(58, 128, 255, 0.62);
+      border-color: rgba(215, 234, 255, 0.96);
+      transform: scale(1.02);
+    }
+
+    .lib-folder-count {
+      font-size: 11px;
+      color: rgba(200, 220, 255, 0.78);
+      background: rgba(0, 0, 0, 0.26);
+      padding: 1px 6px;
+      border-radius: 99px;
+    }
+
+    .lib-folder-ops {
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+      margin-left: 2px;
+      opacity: 0.72;
+    }
+
+    .lib-folder-card:hover .lib-folder-ops {
+      opacity: 1;
+    }
+
+    .lib-mini-icon {
+      border: none;
+      background: rgba(255, 255, 255, 0.12);
+      color: rgba(255, 255, 255, 0.88);
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
+      font-size: 11px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .lib-mini-icon:hover {
+      background: rgba(76, 141, 255, 0.75);
+      color: #ffffff;
+    }
+
+    .lib-mini-icon.del:hover {
+      background: rgba(225, 68, 84, 0.82);
+    }
+
+    .lib-books-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .lib-book-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: rgba(20, 27, 44, 0.56);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+
+    .lib-book-row:hover {
+      background: rgba(30, 42, 68, 0.72);
+      border-color: rgba(255, 255, 255, 0.34);
+    }
+
+    .lib-book-row.selected {
+      background: rgba(58, 128, 255, 0.28);
+      border-color: rgba(155, 198, 255, 0.78);
+    }
+
+    .lib-book-row.dragging {
+      opacity: 0.48;
+    }
+
+    .lib-book-main {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .lib-select-dot {
+      width: 16px;
+      height: 16px;
+      border-radius: 5px;
+      border: 1.5px solid rgba(255, 255, 255, 0.52);
+      flex-shrink: 0;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .lib-select-mode .lib-select-dot {
+      display: inline-flex;
+    }
+
+    .lib-book-row.selected .lib-select-dot {
+      background: var(--accent);
+      border-color: #cde0ff;
+      color: #ffffff;
+    }
+
+    .lib-book-info {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .lib-book-title-line {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      min-width: 0;
+    }
+
+    .lib-book-title {
+      font-size: 12.8px;
+      font-weight: 500;
+      color: #ffffff;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+
+    .lib-book-title:hover {
+      color: #a9ccff;
+    }
+
+    .lib-tag {
+      font-size: 10.5px;
+      padding: 1px 6px;
+      border-radius: 5px;
+      flex-shrink: 0;
+      background: rgba(255, 255, 255, 0.12);
+      color: rgba(230, 240, 255, 0.88);
+    }
+
+    .lib-tag.forum {
+      background: rgba(98, 148, 255, 0.28);
+      color: #cfe0ff;
+    }
+
+    .lib-tag.new_site {
+      background: rgba(91, 227, 140, 0.24);
+      color: #cdfae0;
+    }
+
+    .lib-book-meta {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 11px;
+      color: rgba(220, 232, 255, 0.68);
+    }
+
+    .lib-book-actions {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex-shrink: 0;
+    }
+
+    .lib-fmt-btn {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 6px;
+      border: 1px solid rgba(155, 200, 255, 0.45);
+      background: rgba(58, 128, 255, 0.28);
+      color: #e6f2ff;
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .lib-fmt-btn:hover {
+      background: rgba(58, 128, 255, 0.72);
+      color: #ffffff;
+    }
+
+    .lib-fmt-btn.epub {
+      border-color: rgba(135, 230, 175, 0.48);
+      background: rgba(45, 165, 102, 0.28);
+      color: #dfffe9;
+    }
+
+    .lib-fmt-btn.epub:hover {
+      background: rgba(45, 165, 102, 0.74);
+      color: #ffffff;
+    }
+
+    .lib-op-btn {
+      height: 23px;
+      padding: 0 7px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      background: rgba(255, 255, 255, 0.08);
+      color: rgba(242, 248, 255, 0.92);
+      font-family: inherit;
+      font-size: 11px;
+      cursor: pointer;
+    }
+
+    .lib-op-btn:hover {
+      background: rgba(76, 141, 255, 0.56);
+      border-color: rgba(185, 215, 255, 0.78);
+    }
+
+    .lib-op-btn.danger:hover {
+      background: rgba(225, 68, 84, 0.76);
+      border-color: rgba(255, 190, 198, 0.85);
+    }
+
+    .lib-empty {
+      padding: 28px 12px;
+      text-align: center;
+      color: rgba(255, 255, 255, 0.56);
+      font-size: 12.5px;
+    }
+
+    .lib-tip-bar {
+      padding: 5px 12px;
+      border-top: 1px solid rgba(255, 255, 255, 0.10);
+      font-size: 11px;
+      color: rgba(215, 228, 255, 0.64);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* 移动目标文件夹列表 */
+    .move-folder-list {
+      max-height: 230px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      margin-bottom: 10px;
+    }
+
+    .move-folder-item {
+      padding: 7px 10px;
+      border-radius: 8px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.05);
+      color: rgba(240, 246, 255, 0.92);
+      font-size: 12.5px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .move-folder-item:hover {
+      background: rgba(255, 255, 255, 0.12);
+    }
+
+    .move-folder-item.selected {
+      background: rgba(58, 128, 255, 0.45);
+      border-color: rgba(185, 215, 255, 0.88);
+      color: #ffffff;
+    }
+
+    .move-new-row {
+      display: flex;
+      gap: 6px;
+      align-items: center;
+    }
+
     @media (max-width: 640px) {
       .form-stack {
         grid-template-columns: 1fr;
@@ -838,7 +1320,51 @@
   <div id="bg-layer"></div>
   <div id="bg-scrim"></div>
 
+  <!-- 页面右上角悬浮「书库」入口 -->
+  <button class="btn btn-sm top-library-btn" id="btn-top-library" title="打开本地下载书库（管理真实文件夹、移动与更新小说）">书库</button>
+
   <div class="app-shell">
+    <!-- 上半区毛玻璃书库管理面板（展开时底部按钮与输入区仍保留） -->
+    <div class="library-panel" id="library-panel">
+      <div class="lib-header">
+        <div class="lib-breadcrumbs" id="lib-breadcrumbs"></div>
+        <div class="lib-tools">
+          <input class="lib-search" id="lib-search" type="text" placeholder="搜索书名 / 作者..." />
+          <select class="lib-sort" id="lib-sort" title="排序方式">
+            <option value="mtime">按时间</option>
+            <option value="name">按名称</option>
+            <option value="size">按大小</option>
+          </select>
+          <button class="btn btn-xs" id="btn-lib-new-folder" title="在当前目录下新建真实文件夹">+ 文件夹</button>
+          <button class="btn btn-xs" id="btn-lib-select-mode" title="多选书籍批量移动或删除">多选</button>
+          <button class="btn btn-xs" id="btn-lib-refresh" title="刷新当前目录">↻</button>
+          <button class="btn btn-xs" id="btn-lib-close">收起</button>
+        </div>
+      </div>
+
+      <div class="lib-batch-bar" id="lib-batch-bar">
+        <div class="lib-batch-left">
+          <button class="btn btn-xs" id="btn-lib-select-all">全选</button>
+          <span id="lib-selected-count">已选 0 本</span>
+        </div>
+        <div class="lib-batch-right">
+          <button class="btn btn-xs" id="btn-lib-batch-move">移动到…</button>
+          <button class="btn btn-xs" id="btn-lib-batch-delete">删除所选</button>
+          <button class="btn btn-xs" id="btn-lib-exit-select">完成</button>
+        </div>
+      </div>
+
+      <div class="lib-body" id="lib-body">
+        <div class="lib-folders-grid" id="lib-folders"></div>
+        <div class="lib-books-list" id="lib-books"></div>
+      </div>
+
+      <div class="lib-tip-bar">
+        <span id="lib-summary">共 0 本</span>
+        <span>提示：可直接拖拽书目到文件夹或路径栏移动，所有操作同步真实文件夹</span>
+      </div>
+    </div>
+
     <!-- 可折叠实时抓取日志抽屉（默认收起） -->
     <div class="log-drawer" id="log-drawer">
       <div class="log-drawer-header">
@@ -869,6 +1395,7 @@
           </label>
         </div>
         <div class="page-detect-badge" id="page-detect-badge">浏览中：点开小说目录或论坛帖子可识别链接</div>
+        <button class="btn btn-nav" id="btn-nav-library" title="打开本地下载书库（临时收起浏览并保留进度）">书库</button>
       </div>
 
       <div class="options-row">
@@ -980,6 +1507,42 @@
     </div>
   </div>
 
+  <!-- 移动书籍到目标文件夹弹窗 -->
+  <div class="modal-backdrop" id="move-modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-title info" id="move-modal-title">移动到文件夹</div>
+      </div>
+      <div class="modal-body">
+        <div class="move-folder-list" id="move-folder-list"></div>
+        <div class="move-new-row">
+          <input class="glass-input" id="move-new-folder-input" type="text" placeholder="或在此新建子文件夹名..." style="height: 28px; font-size: 12px;" />
+          <button class="btn btn-sm" id="btn-move-create-folder" style="height: 28px;">新建</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-sm" id="btn-move-cancel">取消</button>
+        <button class="btn btn-primary" id="btn-move-confirm" style="height: 30px;">确认移动</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 文件夹新建 / 重命名输入弹窗 -->
+  <div class="modal-backdrop" id="prompt-modal-backdrop">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="modal-title info" id="prompt-modal-title">新建文件夹</div>
+      </div>
+      <div class="modal-body">
+        <input class="glass-input" id="prompt-modal-input" type="text" placeholder="请输入文件夹名称..." />
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-sm" id="btn-prompt-cancel">取消</button>
+        <button class="btn btn-primary" id="btn-prompt-ok" style="height: 30px;">确定</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 通用毛玻璃弹窗 -->
   <div class="modal-backdrop" id="modal-backdrop">
     <div class="modal-card">
@@ -997,6 +1560,17 @@
       loggedIn: false,
       loggedUser: "",
       browserOpen: false,
+      libraryOpen: false,
+      libRelDir: "",
+      libSort: "mtime",
+      libSelectMode: false,
+      libSelectedIds: new Set(),
+      libBooks: [],
+      libAllFolders: [],
+      libMovePaths: [],
+      libMoveTargetDir: "",
+      libDraggingPaths: null,
+      promptCallback: null,
       taskRunning: false,
       logOpen: false,
       logLines: [],
@@ -1179,16 +1753,477 @@
       $("btn-nav-newsite").classList.toggle("btn-active-pill", isNewSite);
     }
 
+    function updateTopLibraryVisibility() {
+      const btn = $("btn-top-library");
+      if (!btn) return;
+      // 书库展开时面板自身右上角已有「收起」；内置浏览展开时由导航条右侧「书库」承接入口
+      const hideFloat = state.libraryOpen || state.browserOpen;
+      btn.classList.toggle("hidden", hideFloat);
+    }
+
     function updateBrowserPanelUI(isOpen, url) {
       state.browserOpen = Boolean(isOpen);
-      $("browser-toolbar").classList.toggle("open", state.browserOpen);
-      $("btn-toggle-browser").classList.toggle("btn-active-pill", state.browserOpen);
-      $("btn-toggle-browser").textContent = state.browserOpen ? "收起浏览" : "内置浏览";
+      if (state.browserOpen && state.libraryOpen) {
+        state.libraryOpen = false;
+        $("library-panel").classList.remove("open");
+      }
+      $("browser-toolbar").classList.toggle("open", state.browserOpen && !state.libraryOpen);
+      $("btn-toggle-browser").classList.toggle("btn-active-pill", state.browserOpen && !state.libraryOpen);
+      $("btn-toggle-browser").textContent = (state.browserOpen && !state.libraryOpen) ? "收起浏览" : "内置浏览";
+      updateTopLibraryVisibility();
       if (url) {
         updateActiveSiteNav(url);
       }
-      if (state.browserOpen) {
+      if (state.browserOpen && !state.libraryOpen) {
         syncDockHeight();
+      }
+    }
+
+    function formatBytes(bytes) {
+      const n = Number(bytes) || 0;
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`;
+      return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function formatDate(ts) {
+      if (!ts) return "";
+      const d = new Date(ts * 1000);
+      const pad = (x) => String(x).padStart(2, "0");
+      return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function openPromptModal(title, defaultValue, placeholder, onConfirm) {
+      $("prompt-modal-title").textContent = title;
+      const inp = $("prompt-modal-input");
+      inp.value = defaultValue || "";
+      inp.placeholder = placeholder || "请输入名称...";
+      state.promptCallback = onConfirm;
+      $("prompt-modal-backdrop").classList.add("open");
+      setTimeout(() => {
+        inp.focus();
+        inp.select();
+      }, 30);
+    }
+
+    function closePromptModal() {
+      $("prompt-modal-backdrop").classList.remove("open");
+      state.promptCallback = null;
+    }
+
+    function updateLibBatchBar() {
+      const bar = $("lib-batch-bar");
+      bar.classList.toggle("open", state.libSelectMode);
+      $("lib-body").classList.toggle("lib-select-mode", state.libSelectMode);
+      $("btn-lib-select-mode").classList.toggle("btn-active-pill", state.libSelectMode);
+      $("lib-selected-count").textContent = `已选 ${state.libSelectedIds.size} 本`;
+    }
+
+    function getSelectedRelPaths() {
+      const paths = [];
+      for (const b of state.libBooks) {
+        if (state.libSelectedIds.has(b.id)) {
+          for (const rp of b.rel_paths || []) paths.push(rp);
+        }
+      }
+      return paths;
+    }
+
+    function openMoveModal(relPaths, titleText) {
+      if (!relPaths || !relPaths.length) {
+        openModal({ level: "info", title: "提示", message: "请先选择要移动的书籍。" });
+        return;
+      }
+      state.libMovePaths = relPaths;
+      state.libMoveTargetDir = state.libRelDir;
+      $("move-modal-title").textContent = titleText || `移动到文件夹（共 ${relPaths.length} 个文件）`;
+      $("move-new-folder-input").value = "";
+      renderMoveFolderList();
+      $("move-modal-backdrop").classList.add("open");
+    }
+
+    function renderMoveFolderList() {
+      const listEl = $("move-folder-list");
+      listEl.innerHTML = "";
+      for (const f of state.libAllFolders) {
+        const item = document.createElement("div");
+        item.className = "move-folder-item" + (f.rel_dir === state.libMoveTargetDir ? " selected" : "");
+        item.style.paddingLeft = `${10 + (f.depth || 0) * 16}px`;
+        item.textContent = `📁 ${f.name}`;
+        item.onclick = () => {
+          state.libMoveTargetDir = f.rel_dir;
+          renderMoveFolderList();
+        };
+        listEl.appendChild(item);
+      }
+    }
+
+    function closeMoveModal() {
+      $("move-modal-backdrop").classList.remove("open");
+      state.libMovePaths = [];
+    }
+
+    async function doMoveRelPaths(relPaths, targetRelDir) {
+      const res = await window.pywebview.api.library_move_books(relPaths, targetRelDir);
+      if (!res || !res.ok) {
+        openModal({ level: "error", title: "移动失败", message: (res && res.error) || "移动文件失败" });
+        return;
+      }
+      if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+        openModal({ level: "info", title: "部分文件未移动", message: res.warnings.join("\n") });
+      }
+      state.libSelectedIds.clear();
+      updateLibBatchBar();
+      await loadLibrary();
+    }
+
+    async function confirmAndDeleteBooks(relPaths, descText) {
+      if (!relPaths || !relPaths.length) return;
+      const cid = "lib_del_" + Date.now();
+      openModal({
+        level: "confirm",
+        title: "移入回收站",
+        message: `确定要将「${descText}」对应的 ${relPaths.length} 个文件移入回收站吗？`,
+        confirmId: cid,
+      });
+      const okBtn = $("modal-footer").querySelector(".btn-primary");
+      if (okBtn) {
+        okBtn.onclick = async () => {
+          $("modal-backdrop").classList.remove("open");
+          state.activeConfirmId = null;
+          const res = await window.pywebview.api.library_delete_books(relPaths);
+          if (!res || !res.ok) {
+            openModal({ level: "error", title: "删除失败", message: (res && res.error) || "删除文件失败" });
+            return;
+          }
+          state.libSelectedIds.clear();
+          updateLibBatchBar();
+          await loadLibrary();
+        };
+      }
+    }
+
+    async function loadLibrary() {
+      if (!window.pywebview || !window.pywebview.api) return;
+      const query = $("lib-search").value.trim();
+      const res = await window.pywebview.api.library_list(state.libRelDir, query, state.libSort);
+      const crumbsEl = $("lib-breadcrumbs");
+      const foldersEl = $("lib-folders");
+      const booksEl = $("lib-books");
+      crumbsEl.innerHTML = "";
+      foldersEl.innerHTML = "";
+      booksEl.innerHTML = "";
+
+      if (!res || !res.ok) {
+        $("lib-summary").textContent = "未就绪";
+        booksEl.innerHTML = `<div class="lib-empty">${(res && res.error) || "请先选择有效的保存文件夹"}</div>`;
+        return;
+      }
+
+      state.libRelDir = res.rel_dir || "";
+      state.libBooks = res.books || [];
+      state.libAllFolders = res.all_folders || [];
+
+      // 渲染面包屑（支持作为拖拽释放目标，把书拖回上级/根目录）
+      (res.breadcrumbs || []).forEach((bc, idx, arr) => {
+        if (idx > 0) {
+          const sep = document.createElement("span");
+          sep.className = "lib-crumb-sep";
+          sep.textContent = "/";
+          crumbsEl.appendChild(sep);
+        }
+        const span = document.createElement("span");
+        span.className = "lib-crumb" + (idx === arr.length - 1 ? " active" : "");
+        span.textContent = idx === 0 ? `📂 ${bc.name}` : bc.name;
+        span.onclick = () => {
+          state.libRelDir = bc.rel_dir;
+          state.libSelectedIds.clear();
+          updateLibBatchBar();
+          loadLibrary();
+        };
+        span.addEventListener("dragover", (e) => {
+          if (!state.libDraggingPaths) return;
+          e.preventDefault();
+          span.classList.add("drag-over");
+        });
+        span.addEventListener("dragleave", () => span.classList.remove("drag-over"));
+        span.addEventListener("drop", async (e) => {
+          e.preventDefault();
+          span.classList.remove("drag-over");
+          const paths = state.libDraggingPaths;
+          state.libDraggingPaths = null;
+          if (paths && paths.length) {
+            await doMoveRelPaths(paths, bc.rel_dir);
+          }
+        });
+        crumbsEl.appendChild(span);
+      });
+
+      // 渲染当前目录下的真实子文件夹
+      for (const f of res.folders || []) {
+        const card = document.createElement("div");
+        card.className = "lib-folder-card";
+        card.title = `进入「${f.name}」（也可直接把书拖到这里移动）`;
+
+        const nameSpan = document.createElement("span");
+        nameSpan.textContent = `📁 ${f.name}`;
+
+        const countSpan = document.createElement("span");
+        countSpan.className = "lib-folder-count";
+        countSpan.textContent = `${f.book_count || 0}`;
+
+        const ops = document.createElement("span");
+        ops.className = "lib-folder-ops";
+
+        const btnRename = document.createElement("button");
+        btnRename.className = "lib-mini-icon";
+        btnRename.textContent = "✎";
+        btnRename.title = "重命名文件夹";
+        btnRename.onclick = (e) => {
+          e.stopPropagation();
+          openPromptModal("重命名文件夹", f.name, "请输入新的文件夹名...", async (newName) => {
+            const r = await window.pywebview.api.library_rename_folder(f.rel_dir, newName);
+            if (!r || !r.ok) {
+              openModal({ level: "error", title: "重命名失败", message: (r && r.error) || "无法重命名" });
+              return;
+            }
+            await loadLibrary();
+          });
+        };
+
+        const btnDel = document.createElement("button");
+        btnDel.className = "lib-mini-icon del";
+        btnDel.textContent = "✕";
+        btnDel.title = "删除空文件夹";
+        btnDel.onclick = async (e) => {
+          e.stopPropagation();
+          const r = await window.pywebview.api.library_delete_folder(f.rel_dir);
+          if (!r || !r.ok) {
+            openModal({ level: "error", title: "无法删除文件夹", message: (r && r.error) || "删除失败" });
+            return;
+          }
+          await loadLibrary();
+        };
+
+        ops.append(btnRename, btnDel);
+        card.append(nameSpan, countSpan, ops);
+
+        card.onclick = () => {
+          state.libRelDir = f.rel_dir;
+          state.libSelectedIds.clear();
+          updateLibBatchBar();
+          loadLibrary();
+        };
+        card.addEventListener("dragover", (e) => {
+          if (!state.libDraggingPaths) return;
+          e.preventDefault();
+          card.classList.add("drag-over");
+        });
+        card.addEventListener("dragleave", () => card.classList.remove("drag-over"));
+        card.addEventListener("drop", async (e) => {
+          e.preventDefault();
+          card.classList.remove("drag-over");
+          const paths = state.libDraggingPaths;
+          state.libDraggingPaths = null;
+          if (paths && paths.length) {
+            await doMoveRelPaths(paths, f.rel_dir);
+          }
+        });
+        foldersEl.appendChild(card);
+      }
+
+      // 渲染书籍列表（同目录同名 TXT + EPUB 合并展示）
+      if (!state.libBooks.length && !(res.folders || []).length) {
+        booksEl.innerHTML = `<div class="lib-empty">${res.searching ? "未找到匹配的书籍或文件夹" : "当前文件夹下还没有小说文件"}</div>`;
+      } else {
+        for (const b of state.libBooks) {
+          const row = document.createElement("div");
+          row.className = "lib-book-row" + (state.libSelectedIds.has(b.id) ? " selected" : "");
+          row.draggable = true;
+
+          row.addEventListener("dragstart", (e) => {
+            row.classList.add("dragging");
+            if (state.libSelectMode && state.libSelectedIds.has(b.id) && state.libSelectedIds.size > 1) {
+              state.libDraggingPaths = getSelectedRelPaths();
+            } else {
+              state.libDraggingPaths = b.rel_paths || [];
+            }
+            if (e.dataTransfer) {
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", b.stem);
+            }
+          });
+          row.addEventListener("dragend", () => {
+            row.classList.remove("dragging");
+            state.libDraggingPaths = null;
+          });
+
+          const main = document.createElement("div");
+          main.className = "lib-book-main";
+
+          const dot = document.createElement("span");
+          dot.className = "lib-select-dot";
+          dot.textContent = state.libSelectedIds.has(b.id) ? "✓" : "";
+          const toggleRowSelect = () => {
+            if (state.libSelectedIds.has(b.id)) {
+              state.libSelectedIds.delete(b.id);
+            } else {
+              state.libSelectedIds.add(b.id);
+            }
+            row.classList.toggle("selected", state.libSelectedIds.has(b.id));
+            dot.textContent = state.libSelectedIds.has(b.id) ? "✓" : "";
+            updateLibBatchBar();
+          };
+          dot.onclick = (e) => {
+            e.stopPropagation();
+            toggleRowSelect();
+          };
+
+          const info = document.createElement("div");
+          info.className = "lib-book-info";
+
+          const titleLine = document.createElement("div");
+          titleLine.className = "lib-book-title-line";
+
+          const titleEl = document.createElement("span");
+          titleEl.className = "lib-book-title";
+          titleEl.textContent = b.title || b.stem;
+          titleEl.title = b.stem;
+          titleEl.onclick = () => {
+            if (state.libSelectMode) {
+              toggleRowSelect();
+              return;
+            }
+            const firstFmt = (b.formats || [])[0];
+            if (firstFmt) {
+              window.pywebview.api.library_open_file(firstFmt.rel_path);
+            }
+          };
+          titleLine.appendChild(titleEl);
+
+          if (b.site_kind) {
+            const stTag = document.createElement("span");
+            stTag.className = "lib-tag " + b.site_kind;
+            stTag.textContent = b.site_kind === "new_site" ? "新站" : "论坛";
+            titleLine.appendChild(stTag);
+          }
+
+          if (res.searching && b.rel_dir) {
+            const dirTag = document.createElement("span");
+            dirTag.className = "lib-tag";
+            dirTag.textContent = `📁 ${b.rel_dir}`;
+            titleLine.appendChild(dirTag);
+          }
+
+          const meta = document.createElement("div");
+          meta.className = "lib-book-meta";
+          const metaParts = [];
+          if (b.author) metaParts.push(`作者：${b.author}`);
+          if (b.chapter_count) metaParts.push(`${b.chapter_count} 章`);
+          metaParts.push(formatBytes(b.total_size));
+          metaParts.push(formatDate(b.mtime));
+          meta.textContent = metaParts.join("  ·  ");
+
+          info.append(titleLine, meta);
+          main.append(dot, info);
+
+          const actions = document.createElement("div");
+          actions.className = "lib-book-actions";
+
+          for (const fmt of b.formats || []) {
+            const fBtn = document.createElement("button");
+            fBtn.className = "lib-fmt-btn" + (fmt.ext === "epub" ? " epub" : "");
+            fBtn.textContent = fmt.ext.toUpperCase();
+            fBtn.title = `打开 ${fmt.name}（${formatBytes(fmt.size)}）`;
+            fBtn.onclick = () => window.pywebview.api.library_open_file(fmt.rel_path);
+            actions.appendChild(fBtn);
+          }
+
+          if (b.source_url) {
+            const btnUpd = document.createElement("button");
+            btnUpd.className = "lib-op-btn";
+            btnUpd.textContent = "更新";
+            btnUpd.title = "用原链接重新下载到当前目录（作者改标题时自动替换成新文件名）";
+            btnUpd.onclick = async () => {
+              await window.pywebview.api.library_update_book({
+                source_url: b.source_url,
+                rel_dir: b.rel_dir,
+                rel_paths: b.rel_paths,
+                formats: (b.formats || []).map((x) => x.ext),
+              });
+            };
+            actions.appendChild(btnUpd);
+
+            const btnSrc = document.createElement("button");
+            btnSrc.className = "lib-op-btn";
+            btnSrc.textContent = "原帖";
+            btnSrc.title = `在内置浏览器中打开原链接：${b.source_url}`;
+            btnSrc.onclick = async () => {
+              await toggleLibraryPanel(false, true);
+              await window.pywebview.api.library_open_source(b.source_url);
+            };
+            actions.appendChild(btnSrc);
+          }
+
+          const btnMove = document.createElement("button");
+          btnMove.className = "lib-op-btn";
+          btnMove.textContent = "移动";
+          btnMove.title = "移动到其他真实文件夹";
+          btnMove.onclick = () => openMoveModal(b.rel_paths || [], `移动「${b.title || b.stem}」到文件夹`);
+          actions.appendChild(btnMove);
+
+          const btnReveal = document.createElement("button");
+          btnReveal.className = "lib-op-btn";
+          btnReveal.textContent = "定位";
+          btnReveal.title = "在资源管理器中选中该文件";
+          btnReveal.onclick = () => {
+            const firstFmt = (b.formats || [])[0];
+            if (firstFmt) window.pywebview.api.library_reveal(firstFmt.rel_path);
+          };
+          actions.appendChild(btnReveal);
+
+          const btnDel = document.createElement("button");
+          btnDel.className = "lib-op-btn danger";
+          btnDel.textContent = "删除";
+          btnDel.title = "将本书文件移入回收站";
+          btnDel.onclick = () => confirmAndDeleteBooks(b.rel_paths || [], b.title || b.stem);
+          actions.appendChild(btnDel);
+
+          row.append(main, actions);
+          booksEl.appendChild(row);
+        }
+      }
+
+      const folderCount = (res.folders || []).length;
+      const bookCount = state.libBooks.length;
+      $("lib-summary").textContent = `${folderCount ? `${folderCount} 个文件夹 · ` : ""}共 ${bookCount} 本${res.searching ? "（搜索结果）" : ""}`;
+    }
+
+    async function toggleLibraryPanel(forceOpen, skipBrowserResume = false) {
+      const next = typeof forceOpen === "boolean" ? forceOpen : !state.libraryOpen;
+      if (next === state.libraryOpen) return;
+      state.libraryOpen = next;
+      $("library-panel").classList.toggle("open", state.libraryOpen);
+      $("browser-toolbar").classList.toggle("open", state.browserOpen && !state.libraryOpen);
+      $("btn-toggle-browser").classList.toggle("btn-active-pill", state.browserOpen && !state.libraryOpen);
+      $("btn-toggle-browser").textContent = (state.browserOpen && !state.libraryOpen) ? "收起浏览" : "内置浏览";
+      updateTopLibraryVisibility();
+
+      if (window.pywebview && window.pywebview.api) {
+        if (state.libraryOpen) {
+          await window.pywebview.api.set_library_open(true);
+          await loadLibrary();
+        } else {
+          state.libSelectMode = false;
+          state.libSelectedIds.clear();
+          updateLibBatchBar();
+          if (!skipBrowserResume) {
+            await window.pywebview.api.set_library_open(false);
+            if (state.browserOpen) {
+              syncDockHeight();
+            }
+          }
+        }
       }
     }
 
@@ -1248,6 +2283,11 @@
           }
           break;
         }
+        case "library_updated":
+          if (state.libraryOpen) {
+            loadLibrary();
+          }
+          break;
         case "task_state":
           state.taskRunning = Boolean(ev.running);
           $("btn-start").disabled = state.taskRunning;
@@ -1284,7 +2324,110 @@
       $("btn-builtin-login").addEventListener("click", triggerBuiltinLogin);
       $("btn-help-login").addEventListener("click", triggerBuiltinLogin);
 
+      $("btn-top-library").addEventListener("click", () => toggleLibraryPanel(true));
+      $("btn-nav-library").addEventListener("click", () => toggleLibraryPanel(true));
+      $("btn-lib-close").addEventListener("click", () => toggleLibraryPanel(false));
+      $("btn-lib-refresh").addEventListener("click", () => loadLibrary());
+      $("lib-sort").addEventListener("change", () => {
+        state.libSort = $("lib-sort").value;
+        loadLibrary();
+      });
+      let libSearchTimer = null;
+      $("lib-search").addEventListener("input", () => {
+        clearTimeout(libSearchTimer);
+        libSearchTimer = setTimeout(() => loadLibrary(), 160);
+      });
+      $("btn-lib-new-folder").addEventListener("click", () => {
+        openPromptModal("新建文件夹", "", "请输入新文件夹名称...", async (name) => {
+          const r = await window.pywebview.api.library_create_folder(state.libRelDir, name);
+          if (!r || !r.ok) {
+            openModal({ level: "error", title: "创建失败", message: (r && r.error) || "无法创建文件夹" });
+            return;
+          }
+          await loadLibrary();
+        });
+      });
+      $("btn-lib-select-mode").addEventListener("click", () => {
+        state.libSelectMode = !state.libSelectMode;
+        if (!state.libSelectMode) state.libSelectedIds.clear();
+        updateLibBatchBar();
+        loadLibrary();
+      });
+      $("btn-lib-exit-select").addEventListener("click", () => {
+        state.libSelectMode = false;
+        state.libSelectedIds.clear();
+        updateLibBatchBar();
+        loadLibrary();
+      });
+      $("btn-lib-select-all").addEventListener("click", () => {
+        if (state.libSelectedIds.size === state.libBooks.length && state.libBooks.length > 0) {
+          state.libSelectedIds.clear();
+        } else {
+          for (const b of state.libBooks) state.libSelectedIds.add(b.id);
+        }
+        updateLibBatchBar();
+        loadLibrary();
+      });
+      $("btn-lib-batch-move").addEventListener("click", () => {
+        const paths = getSelectedRelPaths();
+        openMoveModal(paths, `批量移动 ${state.libSelectedIds.size} 本书到文件夹`);
+      });
+      $("btn-lib-batch-delete").addEventListener("click", () => {
+        const paths = getSelectedRelPaths();
+        confirmAndDeleteBooks(paths, `已选的 ${state.libSelectedIds.size} 本书`);
+      });
+
+      $("btn-move-cancel").addEventListener("click", closeMoveModal);
+      $("move-modal-backdrop").addEventListener("click", (e) => {
+        if (e.target === $("move-modal-backdrop")) closeMoveModal();
+      });
+      $("btn-move-create-folder").addEventListener("click", async () => {
+        const name = $("move-new-folder-input").value.trim();
+        if (!name) return;
+        const r = await window.pywebview.api.library_create_folder(state.libMoveTargetDir, name);
+        if (!r || !r.ok) {
+          openModal({ level: "error", title: "创建失败", message: (r && r.error) || "无法创建文件夹" });
+          return;
+        }
+        $("move-new-folder-input").value = "";
+        await loadLibrary();
+        state.libMoveTargetDir = r.rel_dir;
+        renderMoveFolderList();
+      });
+      $("btn-move-confirm").addEventListener("click", async () => {
+        const paths = state.libMovePaths.slice();
+        const targetDir = state.libMoveTargetDir;
+        closeMoveModal();
+        await doMoveRelPaths(paths, targetDir);
+      });
+
+      $("btn-prompt-cancel").addEventListener("click", closePromptModal);
+      $("prompt-modal-backdrop").addEventListener("click", (e) => {
+        if (e.target === $("prompt-modal-backdrop")) closePromptModal();
+      });
+      const submitPromptModal = async () => {
+        const val = $("prompt-modal-input").value.trim();
+        const cb = state.promptCallback;
+        closePromptModal();
+        if (val && cb) await cb(val);
+      };
+      $("btn-prompt-ok").addEventListener("click", submitPromptModal);
+      $("prompt-modal-input").addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          submitPromptModal();
+        }
+      });
+
       $("btn-toggle-browser").addEventListener("click", async () => {
+        if (state.libraryOpen) {
+          if (state.browserOpen) {
+            // 浏览器原本是展开并被书库临时挂起的，直接收起书库恢复浏览器
+            await toggleLibraryPanel(false, false);
+            return;
+          }
+          await toggleLibraryPanel(false, true);
+        }
         await window.pywebview.api.toggle_browser_panel();
       });
       $("btn-nav-back").addEventListener("click", async () => {
@@ -1335,6 +2478,12 @@
         if (res && res.path) {
           state.saveDir = res.path;
           updateSaveDirUI();
+          if (state.libraryOpen) {
+            state.libRelDir = "";
+            state.libSelectedIds.clear();
+            updateLibBatchBar();
+            await loadLibrary();
+          }
         }
       };
       $("save-dir-display").addEventListener("click", pickSaveDir);
@@ -1416,10 +2565,17 @@
 
       document.addEventListener("keydown", (e) => {
         if (e.key === "Escape") {
-          if ($("modal-backdrop").classList.contains("open")) {
+          if ($("prompt-modal-backdrop").classList.contains("open")) {
+            closePromptModal();
+          } else if ($("move-modal-backdrop").classList.contains("open")) {
+            closeMoveModal();
+          } else if ($("modal-backdrop").classList.contains("open")) {
             closeModal(false);
           } else if ($("help-modal-backdrop").classList.contains("open")) {
             $("help-modal-backdrop").classList.remove("open");
+            syncDockHeight();
+          } else if (state.libraryOpen) {
+            toggleLibraryPanel(false);
           }
         }
       });

@@ -718,6 +718,12 @@ def handle_forum_url(url, save_dir, export_txt, export_epub, skip_toc_detection=
         elapsed = time.time() - start_time
         logger.info(f"保存成功（耗时 {elapsed:.1f}s）：{', '.join(saved_files)}")
         update_status(f"下载完成（用时 {elapsed:.1f}s），已保存！")
+        return {
+            "title": title,
+            "author": author,
+            "saved_files": saved_files,
+            "chapter_count": len(chapter_titles) if chapter_titles else None,
+        }
 
     except (ForumLoginRequiredError, DownloadCancelledError):
         if save_dir:

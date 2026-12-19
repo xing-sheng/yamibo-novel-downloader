@@ -112,6 +112,10 @@ def notify_browser_url(url, kind="", downloadable=False):
     emit_event("browser_url", {"url": url or "", "kind": kind or "", "downloadable": bool(downloadable)})
 
 
+def notify_library_updated():
+    emit_event("library_updated", {})
+
+
 def ask_user_confirm(title, message):
     """阻塞当前工作线程，直到用户在前端弹窗中点击确认或取消。"""
     if _web_window is None:
