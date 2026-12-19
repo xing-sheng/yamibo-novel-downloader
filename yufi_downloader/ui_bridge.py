@@ -28,9 +28,13 @@ def bind_progress_widgets(window=None, bar=None, label=None):
 
 
 def update_status(text, color="green"):
+    clean_text = " ".join(str(text).split())
+    if len(clean_text) > 28:
+        clean_text = clean_text[:28] + "..."
+
     def _update():
         if label_status is not None:
-            label_status.configure(text=f"下载状态: {text}", text_color=color)
+            label_status.configure(text=f"下载状态: {clean_text}", text_color=color)
         if root is not None:
             root.update_idletasks()
     if root is not None:

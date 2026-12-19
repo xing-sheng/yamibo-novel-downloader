@@ -1,12 +1,12 @@
-# 百合会小说下载器 (yufi)
+# 百合会小说下载器 (yufi 4.2)
 
-支持从百合会新站（`www.yamibo.com/novel/...`）与百合会论坛（`bbs.yamibo.com`）下载小说，支持导出 **TXT** 与 **EPUB**（含封面与插图），并支持论坛前 3 篇发言目录精确识别与手动关闭目录识别。
+支持从百合会新站（`www.yamibo.com/novel/...`）与百合会论坛（`bbs.yamibo.com`）下载小说，支持导出 **TXT** 与 **EPUB**（含封面与插图），并支持论坛前 3 篇发言目录精确识别与勾选「不识别目录」。
 
 ## 目录结构
 
 ```text
 .
-├── yufi_downloader/         # 核心程序包
+├── yufi_downloader/         # 核心程序包（v4.2 模块化架构）
 │   ├── app.py               # GUI 主界面与下载调度
 │   ├── constants.py         # 版本号、帮助文案等常量
 │   ├── driver_update.py     # ChromeDriver / EdgeDriver 自动检测与更新
@@ -43,7 +43,7 @@ python .\yufi_downloader\start.py
 
 ### 浏览器驱动说明
 - 爬取论坛文章需要与本机 Chrome / Edge 主版本一致的 `chromedriver.exe` 或 `msedgedriver.exe` 放在项目根目录（或打包后的 `.exe` 同级目录）。
-- 可直接在软件左上角点击 **「更新浏览器驱动」** 自动下载匹配版本。
+- 若提示浏览器版本与驱动版本不一致，可直接在软件左上角点击 **「更新浏览器驱动」** 自动下载匹配版本。
 
 ### 隐私与配置
 - 首次运行会自动在当前目录生成 `config.json`（用于保存下载目录、偏好设置及论坛登录凭据）。

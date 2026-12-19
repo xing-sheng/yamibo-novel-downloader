@@ -89,6 +89,7 @@ def get_background_image_path():
 def download_novel_task(url, save_dir, username, password):
     global download_thread
     try:
+        export_txt, export_epub = get_output_options()
         if "https://www.yamibo.com/novel/" in url:
             if not (chapters := get_chapter_links(url)):
                 update_status("未找到章节", "red")
@@ -96,7 +97,6 @@ def download_novel_task(url, save_dir, username, password):
                 return
             os.makedirs(save_dir, exist_ok=True)
             total_chapters = len(chapters)
-            export_txt, export_epub = get_output_options()
             chapter_results = fetch_chapters_concurrently(chapters, max_workers=NEW_SITE_MAX_WORKERS)
             if not chapter_results:
                 update_status("章节下载失败", "red")
@@ -428,9 +428,10 @@ entry_password.place(x=440, y=342)
 # 开始下载按钮
 start_btn = ctk.CTkButton(root, text="开始下载", command=start_download, width=60, height=25)
 start_btn.place(x=20, y=373)
-label_status = ctk.CTkLabel(root, text="下载状态: 等待开始", font=("微软雅黑", 12), text_color="green", fg_color="transparent")
+label_status = ctk.CTkLabel(root, text="下载状态: 等待开始", font=("微软雅黑", 12), text_color="green", fg_color="transparent", width=280, anchor="w")
 label_status.place(x=90, y=371)
 bind_status_label(label_status)
+output_frame.lift()
 
 #提示信息
 btn_help = ctk.CTkButton(root, text="使用帮助", command=show_help_info, width=80, height=25)
