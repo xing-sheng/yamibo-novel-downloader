@@ -7,8 +7,8 @@ CONFIG_FILE = "config.json"
 HELP_TEXT = f"""
 {APP_DISPLAY_NAME}
 
-新站文章：包含 novel/编号 即可（不限 http/https 或附带参数），例如 https://www.yamibo.com/novel/265599
-论坛文章：包含 thread-编号、tid=编号 或 ptid=编号 即可（不限页码或额外参数），例如 https://bbs.yamibo.com/thread-537230-1-1.html
+新站文章：包含 novel/编号 即可，例如 https://www.yamibo.com/novel/265599
+论坛文章：包含 thread-编号、tid=编号 或 ptid=编号 即可，例如 https://bbs.yamibo.com/thread-537230-1-1.html
 
 • 用户名和密码：仅论坛文章需要填写，下载新站文章可留空。
 • 不识别目录：默认从作者前 3 篇发言识别目录，精确但可能被非目录链接误导漏章，遇到时可勾选。
