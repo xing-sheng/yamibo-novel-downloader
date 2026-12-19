@@ -179,6 +179,11 @@ class EmbeddedBrowserPanel:
                 return
             _tab["ready"] = True
             core = _bwv.CoreWebView2
+            try:
+                core.Settings.IsGeneralAutofillEnabled = True
+                core.Settings.IsPasswordAutosaveEnabled = True
+            except Exception as e:
+                logger.debug(f"启用 WebView2 密码自动填充失败：{e}")
 
             def _on_new_window(s, e):
                 try:

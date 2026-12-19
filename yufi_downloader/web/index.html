@@ -1872,8 +1872,8 @@
       } catch (_) {}
       const isForum = host.includes("bbs.yamibo.com");
       const isNewSite = !isForum && host.includes("yamibo.com");
-      $("btn-nav-forum").classList.toggle("btn-active-pill", isForum);
-      $("btn-nav-newsite").classList.toggle("btn-active-pill", isNewSite);
+      $("btn-nav-forum").classList.toggle("btn-active-orange", isForum);
+      $("btn-nav-newsite").classList.toggle("btn-active-orange", isNewSite);
     }
 
     function updateTopFloatingButtons() {
@@ -2585,13 +2585,13 @@
         await window.pywebview.api.browser_reload();
       });
       $("btn-nav-newsite").addEventListener("click", async () => {
-        $("btn-nav-newsite").classList.add("btn-active-pill");
-        $("btn-nav-forum").classList.remove("btn-active-pill");
+        $("btn-nav-newsite").classList.add("btn-active-orange");
+        $("btn-nav-forum").classList.remove("btn-active-orange");
         await window.pywebview.api.browser_navigate("new_site");
       });
       $("btn-nav-forum").addEventListener("click", async () => {
-        $("btn-nav-forum").classList.add("btn-active-pill");
-        $("btn-nav-newsite").classList.remove("btn-active-pill");
+        $("btn-nav-forum").classList.add("btn-active-orange");
+        $("btn-nav-newsite").classList.remove("btn-active-orange");
         await window.pywebview.api.browser_navigate("forum");
       });
       $("chk-auto-fill").addEventListener("change", () => {
