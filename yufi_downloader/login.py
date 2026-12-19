@@ -328,7 +328,7 @@ def login_forum_http(session, username, password):
         ok, logged_user = check_forum_session(session)
         if ok:
             return logged_user
-        raise ForumLoginRequiredError("未能找到标准登录表单，请使用「内置网页登录」完成登录。")
+        raise ForumLoginRequiredError("未能找到标准登录表单，请使用「登录百合会论坛」完成登录。")
 
     if "seccode" in str(form).lower() or "captcha" in str(form).lower():
         raise ForumLoginRequiredError("论坛本次登录需要输入验证码，已为您切换至内置网页登录。")

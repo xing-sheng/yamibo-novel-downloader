@@ -1656,7 +1656,7 @@
             <span class="login-dot" id="login-dot"></span>
             <span id="login-status-text">论坛：未登录</span>
           </div>
-          <button class="btn btn-sm" id="btn-builtin-login">内置网页登录</button>
+          <button class="btn btn-sm" id="btn-builtin-login">登录百合会论坛</button>
         </div>
 
         <div class="toggles-group">
@@ -1722,7 +1722,7 @@
           <div class="help-section-title">快速上手</div>
           <ul class="help-list">
             <li><b>① 选择保存位置</b>：点击主界面右侧的保存路径栏，选好用于存放小说的文件夹。</li>
-            <li><b>② 打开百合会并登录</b>：点击「打开百合会」在窗口上方直接逛新站或论坛；下载<b>论坛帖子</b>前先点「内置网页登录」完成登录（新站小说免登录，未登录直接点下载也会自动弹出登录页并在登录后继续）。</li>
+            <li><b>② 打开百合会并登录</b>：点击「打开百合会」在窗口上方直接逛新站或论坛；下载<b>论坛帖子</b>前先点「登录百合会论坛」完成登录（新站小说免登录，未登录直接点下载也会自动弹出登录页并在登录后继续）。</li>
             <li><b>③ 填入链接开始下载</b>：逛到小说目录页或论坛帖子时，点绿色识别条（或点亮「自动识别填充」自动填入，也可手动粘贴链接），选好 <code class="url-code">TXT</code> / <code class="url-code">EPUB</code> 后点「开始下载」即可。</li>
           </ul>
         </div>
@@ -1882,7 +1882,7 @@
       } else {
         dot.classList.remove("online");
         text.textContent = "论坛：未登录";
-        $("btn-builtin-login").textContent = (state.savedAccounts && state.savedAccounts.length > 0) ? "切换账号" : "内置网页登录";
+        $("btn-builtin-login").textContent = (state.savedAccounts && state.savedAccounts.length > 0) ? "切换账号" : "登录百合会论坛";
       }
     }
 

@@ -48,7 +48,7 @@ def format_user_error(err, *, log_path="", stage="download"):
             _build_dialog(
                 detail,
                 [
-                    "点击界面上的「内置网页登录」，在软件内部完成登录后会自动保存登录态。",
+                    "点击界面上的「登录百合会论坛」，在软件内部完成登录后会自动保存登录态。",
                 ],
                 log_paths=[log_path],
             ),
@@ -63,7 +63,7 @@ def format_user_error(err, *, log_path="", stage="download"):
                 detail,
                 [
                     "核对输入的论坛用户名/邮箱和密码是否正确。",
-                    "也可以直接点击界面上的「内置网页登录」手动完成登录（支持处理验证码与安全提问）。",
+                    "也可以直接点击界面上的「登录百合会论坛」手动完成登录（支持处理验证码与安全提问）。",
                 ],
                 log_paths=[log_path],
             ),
@@ -117,7 +117,7 @@ def format_user_error(err, *, log_path="", stage="download"):
                 f"百合会服务器返回 HTTP {status_code or '错误'}，无法获取页面内容。",
                 [
                     "确认该链接可以正常打开，且没有被删除或设为无权访问。",
-                    "若是论坛帖子，可尝试点击「内置网页登录」刷新登录态后重试。",
+                    "若是论坛帖子，可尝试点击「登录百合会论坛」刷新登录态后重试。",
                 ],
                 detail=detail,
                 log_paths=[log_path],

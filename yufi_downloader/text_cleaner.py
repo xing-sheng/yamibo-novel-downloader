@@ -318,7 +318,7 @@ def dedupe_chapter_title_and_body(title, body):
         len(first_line) <= 50
         and m_toc
         and m_body
-        and m_toc.group(1) == m_body.group(1)
+        and m_toc.group(0) == m_body.group(0)
         and SequenceMatcher(None, n_toc, n_body).ratio() >= 0.72
     ):
         return clean_title, rest_text
