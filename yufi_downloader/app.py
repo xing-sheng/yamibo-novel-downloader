@@ -113,20 +113,43 @@ def get_background_image_path():
     return None
 
 
-def _encode_image_to_data_uri(path):
+MAX_INLINE_BG_URI_LEN = 1_400_000
+
+
+def _encode_image_to_data_uri(path, max_inline_bytes=1_000_000):
     if not path or not os.path.isfile(path):
         return ""
     image_exts = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".gif"}
-    if os.path.splitext(path)[1].lower() not in image_exts:
+    ext = os.path.splitext(path)[1].lower()
+    if ext not in image_exts:
         return ""
     try:
-        # 校验是否为有效图片文件（损坏或伪装文件直接判无效并回退默认图）
+        from io import BytesIO
+        file_size = os.path.getsize(path)
+        if file_size <= 0:
+            return ""
         try:
             from PIL import Image
             with Image.open(path) as img:
                 img.verify()
+            # 静态大图超过阈值时在内存中无损感缩放/转高品质 JPEG，避免突破 WebView2 NavigateToString 2MB 上限且加载更快
+            if ext != ".gif" and file_size > max_inline_bytes:
+                with Image.open(path) as img:
+                    if img.mode not in ("RGB", "L"):
+                        img = img.convert("RGB")
+                    max_side = 2560
+                    if max(img.size) > max_side:
+                        img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+                    for quality in (90, 82, 74):
+                        buf = BytesIO()
+                        img.save(buf, format="JPEG", quality=quality, optimize=True)
+                        raw = buf.getvalue()
+                        if len(raw) <= max_inline_bytes or quality == 74:
+                            b64 = base64.b64encode(raw).decode("ascii")
+                            return f"data:image/jpeg;base64,{b64}"
         except ImportError:
             pass
+
         with open(path, "rb") as f:
             raw = f.read()
         if not raw:
@@ -177,7 +200,8 @@ def load_ui_html(config=None):
             with open(path, "r", encoding="utf-8") as f:
                 html = f.read()
             bg_uri, _ = load_background_data_uri(custom_bg)
-            if bg_uri:
+            # WebView2 NavigateToString 上限为 2MB；超限时留空交由前端 initApp 通过 js_api 异步注入
+            if bg_uri and len(bg_uri) <= MAX_INLINE_BG_URI_LEN:
                 html = html.replace("__YUFI_BG_DATA_URI__", bg_uri)
             else:
                 html = html.replace('background-image: url("__YUFI_BG_DATA_URI__");', "")
@@ -360,7 +384,7 @@ class AppApi:
     def get_init_state(self):
         snap = get_ui_snapshot()
         custom_bg = (self._config.get("custom_bg_path") or "").strip()
-        bg_is_custom = bool(custom_bg and _encode_image_to_data_uri(custom_bg))
+        bg_uri, bg_is_custom = load_background_data_uri(custom_bg)
         return {
             "title": APP_DISPLAY_NAME,
             "help_text": HELP_TEXT,
@@ -372,10 +396,16 @@ class AppApi:
             "bg_is_custom": bg_is_custom,
             "bg_path": custom_bg if bg_is_custom else "",
             "bg_name": os.path.basename(custom_bg) if bg_is_custom else "默认内置背景",
+            "bg_needs_fetch": bool(bg_uri and len(bg_uri) > MAX_INLINE_BG_URI_LEN),
             "task_running": snap["task_running"],
             "last_status": snap["status"],
             "logs": snap["logs"],
         }
+
+    def get_background_data_uri(self):
+        custom_bg = (self._config.get("custom_bg_path") or "").strip()
+        uri, is_custom = load_background_data_uri(custom_bg)
+        return {"ok": bool(uri), "data_uri": uri, "is_custom": is_custom}
 
     def select_background_image(self):
         if not self._window:

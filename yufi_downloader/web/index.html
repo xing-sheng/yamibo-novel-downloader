@@ -3040,6 +3040,12 @@
       updateLoginUI();
       updateSaveDirUI();
       updateBgUI(Boolean(data.bg_is_custom), data.bg_name || "默认内置背景", data.bg_path || "");
+      if (data.bg_needs_fetch && window.pywebview && window.pywebview.api && window.pywebview.api.get_background_data_uri) {
+        const bgRes = await window.pywebview.api.get_background_data_uri();
+        if (bgRes && bgRes.ok && bgRes.data_uri) {
+          applyBackgroundUri(bgRes.data_uri);
+        }
+      }
       updateBrowserPanelUI(Boolean(data.browser_open));
 
       // 还原切出预览/登录前的运行状态、状态栏和实时日志历史
