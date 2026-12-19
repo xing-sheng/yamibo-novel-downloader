@@ -31,7 +31,7 @@ from .text_cleaner import (
     strip_forum_post_noise,
 )
 from .ui_bridge import notify_login_state, show_error, update_status
-from .utils import DownloadCancelledError, check_cancelled, clean_filename, cleanup_epub_temp_dirs
+from .utils import DownloadCancelledError, check_cancelled, clean_filename, cleanup_epub_temp_dirs, get_data_file_path
 
 logger = logging.getLogger(__name__)
 
@@ -733,7 +733,6 @@ def handle_forum_url(
 
     若未登录或登录态失效，则抛出 ForumLoginRequiredError 交由主界面自动拉起内置网页登录。
     """
-    app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
     try:
         logger.info("===== 开始论坛抓取（纯 HTTP 模式） =====")
         start_time = time.time()
@@ -908,7 +907,7 @@ def handle_forum_url(
         logger.error(err)
         err_title, status_short, err_dialog = format_user_error(
             e,
-            log_path=os.path.join(app_dir, "crawl_log.log"),
+            log_path=get_data_file_path("crawl_log.log"),
             stage="download",
         )
         update_status(status_short, "red")

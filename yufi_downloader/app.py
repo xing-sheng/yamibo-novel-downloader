@@ -73,6 +73,7 @@ from .utils import (
     DownloadCancelledError,
     clean_filename,
     cleanup_epub_temp_dirs,
+    get_data_file_path,
     load_config,
     parse_yamibo_target,
     resource_path,
@@ -83,8 +84,7 @@ logger = logging.getLogger(__name__)
 
 
 def init_logger():
-    log_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
-    log_path = os.path.join(log_dir, "crawl_log.log")
+    log_path = get_data_file_path("crawl_log.log")
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s - %(levelname)s - %(message)s",
@@ -1101,10 +1101,9 @@ class AppApi:
             update_status("已停止下载", "orange")
         except Exception as e:
             logger.error(f"下载任务异常：{e}\n{traceback.format_exc()}")
-            app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
             err_title, status_short, err_dialog = format_user_error(
                 e,
-                log_path=os.path.join(app_dir, "crawl_log.log"),
+                log_path=get_data_file_path("crawl_log.log"),
                 stage="download",
             )
             update_status(status_short, "red")
@@ -1131,8 +1130,7 @@ def main():
     html_content = load_ui_html(config)
     api = AppApi(config)
     icon_path = get_app_icon_path()
-    app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
-    storage_dir = os.path.join(app_dir, ".webview_data")
+    storage_dir = get_data_file_path("webview_data")
 
     min_w, min_h = 580, 380
     try:

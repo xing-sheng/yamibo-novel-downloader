@@ -48,8 +48,8 @@ python .\yufi_downloader\start.py
 ```
 
 ## 隐私与配置
-- 首次运行会在当前目录生成 `config.json`（保存偏好设置与窗口大小）及 `forum_cookies.json`（保存论坛登录 Cookie）。
-- 以上两个文件均已加入 `.gitignore`，**切勿将其提交到公开仓库**。
+- 运行时所有本地数据统一保存在程序同目录的 `downloader_data/` 文件夹内（含 `config.json`、`forum_cookies.json`、`library.json`、`crawl_log.log` 与 `webview_data/` 浏览器缓存），方便绿色便携与一键清理。
+- `downloader_data/` 及上述旧版文件均已加入 `.gitignore`，**分享或提交仓库时切勿附带该目录**。
 
 ## 打包为 Windows 单文件 EXE
 

@@ -4,6 +4,7 @@ venv/
 env/
 
 # Sensitive local config, cookies & runtime files (contains account credentials!)
+downloader_data/
 config.json
 forum_cookies.json
 library.json

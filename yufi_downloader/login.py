@@ -11,6 +11,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from .ui_bridge import update_status
+from .utils import get_data_file_path
 
 logger = logging.getLogger(__name__)
 
@@ -44,8 +45,7 @@ _cookie_store_lock = threading.Lock()
 
 
 def get_cookie_file_path():
-    app_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
-    return os.path.join(app_dir, "forum_cookies.json")
+    return get_data_file_path("forum_cookies.json")
 
 
 def _load_cookie_store_unlocked():

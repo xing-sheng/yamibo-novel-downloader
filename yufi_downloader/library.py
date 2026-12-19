@@ -10,6 +10,8 @@ import sys
 import threading
 import time
 
+from .utils import get_data_file_path
+
 logger = logging.getLogger(__name__)
 
 LIBRARY_FILE = "library.json"
@@ -21,8 +23,7 @@ _lib_lock = threading.Lock()
 
 
 def _get_library_path():
-    base_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
-    return os.path.join(base_dir, LIBRARY_FILE)
+    return get_data_file_path(LIBRARY_FILE)
 
 
 def _norm_abs(path):

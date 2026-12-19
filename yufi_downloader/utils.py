@@ -6,7 +6,47 @@ import sys
 import logging
 
 CONFIG_FILE = "config.json"
+DATA_DIR_NAME = "downloader_data"
 logger = logging.getLogger(__name__)
+_legacy_migrated = False
+
+
+def get_app_dir():
+    return os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
+
+
+def _migrate_legacy_data_files(app_dir, data_dir):
+    """兼容升级：自动把旧版散落在程序根目录的数据文件/缓存无感迁入 downloader_data/。"""
+    legacy_pairs = (
+        ("config.json", "config.json"),
+        ("forum_cookies.json", "forum_cookies.json"),
+        ("library.json", "library.json"),
+        ("crawl_log.log", "crawl_log.log"),
+        (".webview_data", "webview_data"),
+    )
+    for old_name, new_name in legacy_pairs:
+        src = os.path.join(app_dir, old_name)
+        dst = os.path.join(data_dir, new_name)
+        if os.path.exists(src) and not os.path.exists(dst):
+            try:
+                shutil.move(src, dst)
+            except Exception as e:
+                logger.warning(f"迁移旧版数据 {old_name} 失败（已忽略）：{e}")
+
+
+def get_data_dir():
+    global _legacy_migrated
+    app_dir = get_app_dir()
+    data_dir = os.path.join(app_dir, DATA_DIR_NAME)
+    os.makedirs(data_dir, exist_ok=True)
+    if not _legacy_migrated:
+        _legacy_migrated = True
+        _migrate_legacy_data_files(app_dir, data_dir)
+    return data_dir
+
+
+def get_data_file_path(filename):
+    return os.path.join(get_data_dir(), filename)
 
 
 class DownloadCancelledError(Exception):
@@ -25,8 +65,7 @@ def resource_path(relative_path):
 
 
 def _get_config_path():
-    base_dir = os.path.dirname(sys.executable) if hasattr(sys, "_MEIPASS") else os.getcwd()
-    return os.path.join(base_dir, CONFIG_FILE)
+    return get_data_file_path(CONFIG_FILE)
 
 
 def load_config():

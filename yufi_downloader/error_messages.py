@@ -193,7 +193,7 @@ def format_user_error(err, *, log_path="", stage="download"):
         _build_dialog(
             "执行过程中发生未预期的异常。",
             [
-                "请重试一次；若问题持续，请将程序同目录下的 crawl_log.log 发给开发者排查。",
+                "请重试一次；若问题持续，请将 downloader_data 目录下的 crawl_log.log 发给开发者排查。",
             ],
             detail=detail,
             log_paths=[log_path],
