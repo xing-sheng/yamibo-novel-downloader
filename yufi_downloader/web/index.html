@@ -1458,7 +1458,7 @@
             <span id="login-status-text">论坛：未登录</span>
           </div>
           <button class="btn btn-sm" id="btn-builtin-login">内置网页登录</button>
-          <button class="btn btn-sm" id="btn-toggle-browser" title="在窗口上方展开内置浏览器，一边找小说一边下载">内置浏览</button>
+          <button class="btn btn-sm" id="btn-toggle-browser" title="在窗口上方展开百合会网页，一边找小说一边下载">打开百合会</button>
         </div>
 
         <div class="toggles-group">
@@ -1536,7 +1536,7 @@
         <div class="help-section">
           <div class="help-section-title">使用说明</div>
           <ul class="help-list">
-            <li><b>边逛边下</b>：点击「内置浏览」会在窗口上方展开内置网页，同时底部输入框、按钮与状态栏始终保留；勾选「自动识别填充」后浏览到小说目录页或论坛帖子会自动替换下方链接（未勾选时也可点绿色识别条手动填入或手动粘贴）。</li>
+            <li><b>边逛边下</b>：点击「打开百合会」会在窗口上方展开内置网页，同时底部输入框、按钮与状态栏始终保留；点亮「自动识别填充」后浏览到小说目录页或论坛帖子会自动替换下方链接（未点亮时也可点绿色识别条手动填入或手动粘贴）。</li>
             <li><b>论坛登录</b>：点击「内置网页登录」直接在上方百合会官方页面登录，软件不保存任何明文密码，登录态自动持久化（未登录直接点下载也会自动展开登录页并续传）。</li>
             <li><b>不识别目录（仅论坛）</b>：仅对论坛帖子生效，新站小说不受影响。默认从作者前 3 篇发言识别目录以精确分章；若被非目录链接误导导致漏章，点亮此项直接按作者全部楼层抓取。</li>
             <li><b>新站下载</b>：新站小说无需登录，直接浏览或粘贴含 <code class="url-code">novel/编号</code> 的目录页链接即可高速并发下载。</li>
@@ -1876,7 +1876,7 @@
       }
       $("browser-toolbar").classList.toggle("open", state.browserOpen && !state.libraryOpen);
       $("btn-toggle-browser").classList.toggle("btn-active-pill", state.browserOpen && !state.libraryOpen);
-      $("btn-toggle-browser").textContent = (state.browserOpen && !state.libraryOpen) ? "收起浏览" : "内置浏览";
+      $("btn-toggle-browser").textContent = (state.browserOpen && !state.libraryOpen) ? "收起百合会" : "打开百合会";
       updateTopLibraryVisibility();
       if (url) {
         updateActiveSiteNav(url);
@@ -2314,7 +2314,7 @@
       $("library-panel").classList.toggle("open", state.libraryOpen);
       $("browser-toolbar").classList.toggle("open", state.browserOpen && !state.libraryOpen);
       $("btn-toggle-browser").classList.toggle("btn-active-pill", state.browserOpen && !state.libraryOpen);
-      $("btn-toggle-browser").textContent = (state.browserOpen && !state.libraryOpen) ? "收起浏览" : "内置浏览";
+      $("btn-toggle-browser").textContent = (state.browserOpen && !state.libraryOpen) ? "收起百合会" : "打开百合会";
       updateTopLibraryVisibility();
 
       if (window.pywebview && window.pywebview.api) {

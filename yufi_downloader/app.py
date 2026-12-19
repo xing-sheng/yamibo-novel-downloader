@@ -646,7 +646,7 @@ class AppApi:
         skip_toc = bool(payload.get("skip_toc_detection", False))
 
         if not url:
-            show_error("缺少链接", "请先粘贴小说链接，或点击「内置浏览」打开想下载的小说/帖子页面。")
+            show_error("缺少链接", "请先粘贴小说链接，或点击「打开百合会」打开想下载的小说/帖子页面。")
             return {"started": False}
         if not save_dir:
             show_error("未选择保存位置", "请先点击「保存位置」选择一个保存文件夹。")
