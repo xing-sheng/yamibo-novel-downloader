@@ -840,6 +840,47 @@
       display: none;
     }
 
+    /* 右下角小角标：一键收起 / 展开下方菜单 */
+    .dock-corner-toggle {
+      position: fixed;
+      right: 5px;
+      bottom: 5px;
+      z-index: 25;
+      width: 22px;
+      height: 22px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.36);
+      background: rgba(16, 22, 36, 0.48);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      color: rgba(240, 246, 255, 0.88);
+      font-size: 11px;
+      line-height: 1;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      opacity: 0.72;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+      transition: opacity 0.15s ease, background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+    }
+
+    .dock-corner-toggle:hover {
+      opacity: 1;
+      background: rgba(58, 128, 255, 0.76);
+      border-color: rgba(205, 228, 255, 0.92);
+      color: #ffffff;
+      transform: scale(1.06);
+    }
+
+    .glass-dock.collapsed {
+      display: none;
+    }
+
+    .app-shell.dock-collapsed .library-panel.open {
+      margin-bottom: 0;
+    }
+
     /* 上半区毛玻璃书库管理面板（展开时底部下载器控制栏保持不动） */
     .library-panel {
       display: none;
@@ -1332,7 +1373,10 @@
   <!-- 页面右上角悬浮「书库」入口 -->
   <button class="btn btn-sm top-library-btn" id="btn-top-library" title="打开本地下载书库（管理真实文件夹、移动与更新小说）">书库</button>
 
-  <div class="app-shell">
+  <!-- 右下角小角标：收起 / 展开下方下载器菜单 -->
+  <button class="dock-corner-toggle" id="btn-dock-toggle" type="button" title="隐藏下方菜单">▾</button>
+
+  <div class="app-shell" id="app-shell">
     <!-- 上半区毛玻璃书库管理面板（展开时底部按钮与输入区仍保留） -->
     <div class="library-panel" id="library-panel">
       <div class="lib-header">
@@ -1569,6 +1613,7 @@
       loggedIn: false,
       loggedUser: "",
       browserOpen: false,
+      dockCollapsed: false,
       libraryOpen: false,
       libRelDir: "",
       libSort: "mtime",
@@ -1768,10 +1813,15 @@
     function syncDockHeight(minLogicalHeight = 0) {
       if (!state.browserOpen || !window.pywebview || !window.pywebview.api) return;
       const measureAndApply = () => {
-        const dockH = $("glass-dock").getBoundingClientRect().height || 210;
-        const drawerH = state.logOpen ? ($("log-drawer").getBoundingClientRect().height + 8) : 0;
-        const logicalTotal = Math.max(minLogicalHeight, Math.ceil(dockH + drawerH + 28));
         const dpr = window.devicePixelRatio || 1;
+        if (state.dockCollapsed && minLogicalHeight <= 0) {
+          const physPixels = Math.ceil(32 * dpr);
+          window.pywebview.api.set_dock_height(physPixels);
+          return;
+        }
+        const dockH = state.dockCollapsed ? 0 : ($("glass-dock").getBoundingClientRect().height || 210);
+        const drawerH = (state.logOpen && !state.dockCollapsed) ? ($("log-drawer").getBoundingClientRect().height + 8) : 0;
+        const logicalTotal = Math.max(minLogicalHeight, Math.ceil(dockH + drawerH + 28));
         const physPixels = Math.ceil(logicalTotal * dpr);
         window.pywebview.api.set_dock_height(physPixels);
       };
@@ -1779,6 +1829,24 @@
         measureAndApply();
         setTimeout(measureAndApply, 80);
       });
+    }
+
+    function toggleDockCollapsed(forceCollapsed) {
+      const next = typeof forceCollapsed === "boolean" ? forceCollapsed : !state.dockCollapsed;
+      state.dockCollapsed = next;
+      $("glass-dock").classList.toggle("collapsed", state.dockCollapsed);
+      $("app-shell").classList.toggle("dock-collapsed", state.dockCollapsed);
+      if (state.dockCollapsed && state.logOpen) {
+        $("log-drawer").classList.remove("open");
+      } else if (!state.dockCollapsed && state.logOpen) {
+        $("log-drawer").classList.add("open");
+      }
+      const btn = $("btn-dock-toggle");
+      btn.textContent = state.dockCollapsed ? "▴" : "▾";
+      btn.title = state.dockCollapsed ? "展开下方菜单" : "隐藏下方菜单";
+      if (state.browserOpen && !state.libraryOpen) {
+        syncDockHeight();
+      }
     }
 
     function updateActiveSiteNav(url) {
@@ -2365,6 +2433,7 @@
       $("btn-builtin-login").addEventListener("click", triggerBuiltinLogin);
       $("btn-help-login").addEventListener("click", triggerBuiltinLogin);
 
+      $("btn-dock-toggle").addEventListener("click", () => toggleDockCollapsed());
       $("btn-top-library").addEventListener("click", () => toggleLibraryPanel(true));
       $("btn-nav-library").addEventListener("click", () => toggleLibraryPanel(true));
       $("btn-lib-close").addEventListener("click", () => toggleLibraryPanel(false));

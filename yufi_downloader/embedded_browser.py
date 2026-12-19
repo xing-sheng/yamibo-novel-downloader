@@ -104,7 +104,7 @@ class EmbeddedBrowserPanel:
 
     def _compute_dock_pixels(self, form):
         max_allowed = max(180, int(form.ClientSize.Height * 0.65))
-        return max(160, min(int(self._dock_phys_h), max_allowed))
+        return max(36, min(int(self._dock_phys_h), max_allowed))
 
     def _ensure_splitter(self, form):
         if self._splitter is not None:
@@ -350,7 +350,7 @@ class EmbeddedBrowserPanel:
 
     def set_dock_height(self, physical_height):
         try:
-            self._dock_phys_h = max(160, min(720, int(physical_height)))
+            self._dock_phys_h = max(36, min(720, int(physical_height)))
         except (TypeError, ValueError):
             return
         if not self._is_open or self._suspended:
