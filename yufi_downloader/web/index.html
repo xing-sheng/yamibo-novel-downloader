@@ -837,25 +837,7 @@
       gap: 8px;
     }
 
-    /* 页面顶部左右对称悬浮入口：「打开百合会」（左上）与「书库」（右上） */
-    .top-browser-btn {
-      position: fixed;
-      top: 12px;
-      left: 14px;
-      z-index: 15;
-      height: 30px;
-      padding: 0 12px;
-    }
-
-    .top-browser-btn:hover:not(:disabled) {
-      background: rgba(242, 132, 34, 0.78);
-      border-color: rgba(255, 224, 178, 0.94);
-    }
-
-    .top-browser-btn.hidden {
-      display: none;
-    }
-
+    /* 右上角悬浮「书库」按钮 */
     .top-library-btn {
       position: fixed;
       top: 12px;
@@ -867,6 +849,11 @@
 
     .top-library-btn.hidden {
       display: none;
+    }
+
+    .btn-open-yamibo:hover:not(:disabled) {
+      background: rgba(242, 132, 34, 0.78);
+      border-color: rgba(255, 224, 178, 0.94);
     }
 
     /* 右下角小角标：一键收起 / 展开下方菜单 */
@@ -1399,8 +1386,7 @@
   <div id="bg-layer"></div>
   <div id="bg-scrim"></div>
 
-  <!-- 页面顶部左右对称悬浮入口：左上「打开百合会」 + 右上「书库」 -->
-  <button class="btn btn-sm top-browser-btn" id="btn-top-browser" title="在窗口上方展开百合会网页，一边找小说一边下载">打开百合会</button>
+  <!-- 页面右上角悬浮「书库」入口 -->
   <button class="btn btn-sm top-library-btn" id="btn-top-library" title="打开本地下载书库（管理真实文件夹、移动与更新小说）">书库</button>
 
   <!-- 右下角小角标：收起 / 展开下方下载器菜单 -->
@@ -1464,10 +1450,9 @@
     </div>
 
     <div class="glass-dock" id="glass-dock">
-      <!-- 分屏浏览器导航条（左：橘色收起百合会，右：书库，左右对称） -->
+      <!-- 分屏浏览器导航条（仅在展开内置浏览器时出现） -->
       <div class="browser-toolbar" id="browser-toolbar">
         <div class="browser-nav-group">
-          <button class="btn btn-nav btn-active-orange" id="btn-nav-close-browser" title="收起上方百合会浏览页面">✕ 收起百合会</button>
           <button class="btn btn-icon" id="btn-nav-back" title="后退">←</button>
           <button class="btn btn-icon" id="btn-nav-fwd" title="前进">→</button>
           <button class="btn btn-icon" id="btn-nav-reload" title="刷新">↻</button>
@@ -1484,6 +1469,7 @@
 
       <div class="options-row">
         <div class="auth-group">
+          <button class="btn btn-sm btn-open-yamibo" id="btn-toggle-browser" title="在窗口上方展开或收起百合会网页，一边找小说一边下载">打开百合会</button>
           <div class="login-pill" id="login-status-pill" title="论坛登录态会自动保存，无需每次重登">
             <span class="login-dot" id="login-dot"></span>
             <span id="login-status-text">论坛：未登录</span>
@@ -1892,10 +1878,8 @@
 
     function updateTopFloatingButtons() {
       const libBtn = $("btn-top-library");
-      const browserBtn = $("btn-top-browser");
       const hideFloat = state.libraryOpen || state.browserOpen;
       if (libBtn) libBtn.classList.toggle("hidden", hideFloat);
-      if (browserBtn) browserBtn.classList.toggle("hidden", hideFloat);
     }
 
     function measureExpectedBrowserDockPhysH() {
@@ -1916,12 +1900,15 @@
         state.libraryOpen = false;
         $("library-panel").classList.remove("open");
       }
-      $("browser-toolbar").classList.toggle("open", state.browserOpen && !state.libraryOpen);
+      const showingBrowser = state.browserOpen && !state.libraryOpen;
+      $("browser-toolbar").classList.toggle("open", showingBrowser);
+      $("btn-toggle-browser").classList.toggle("btn-active-orange", showingBrowser);
+      $("btn-toggle-browser").textContent = showingBrowser ? "✕ 收起百合会" : "打开百合会";
       updateTopFloatingButtons();
       if (url) {
         updateActiveSiteNav(url);
       }
-      if (state.browserOpen && !state.libraryOpen) {
+      if (showingBrowser) {
         syncDockHeight();
       }
     }
@@ -2352,7 +2339,10 @@
       if (next === state.libraryOpen) return;
       state.libraryOpen = next;
       $("library-panel").classList.toggle("open", state.libraryOpen);
-      $("browser-toolbar").classList.toggle("open", state.browserOpen && !state.libraryOpen);
+      const showingBrowser = state.browserOpen && !state.libraryOpen;
+      $("browser-toolbar").classList.toggle("open", showingBrowser);
+      $("btn-toggle-browser").classList.toggle("btn-active-orange", showingBrowser);
+      $("btn-toggle-browser").textContent = showingBrowser ? "✕ 收起百合会" : "打开百合会";
       updateTopFloatingButtons();
 
       if (window.pywebview && window.pywebview.api) {
@@ -2567,19 +2557,23 @@
         }
       });
 
-      $("btn-top-browser").addEventListener("click", async () => {
-        if (state.dockCollapsed) {
-          toggleDockCollapsed(false);
+      $("btn-toggle-browser").addEventListener("click", async () => {
+        if (state.libraryOpen) {
+          if (state.browserOpen) {
+            await toggleLibraryPanel(false, false);
+            return;
+          }
+          await toggleLibraryPanel(false, true);
         }
-        const physH = measureExpectedBrowserDockPhysH();
-        $("browser-toolbar").classList.add("open");
-        $("btn-top-browser").classList.add("hidden");
-        $("btn-top-library").classList.add("hidden");
-        await window.pywebview.api.toggle_browser_panel(physH);
-      });
-      $("btn-nav-close-browser").addEventListener("click", async () => {
-        $("browser-toolbar").classList.remove("open");
-        await window.pywebview.api.close_browser_panel();
+        if (state.browserOpen) {
+          $("browser-toolbar").classList.remove("open");
+          await window.pywebview.api.close_browser_panel();
+        } else {
+          const physH = measureExpectedBrowserDockPhysH();
+          $("browser-toolbar").classList.add("open");
+          $("btn-top-library").classList.add("hidden");
+          await window.pywebview.api.toggle_browser_panel(physH);
+        }
       });
       $("btn-nav-back").addEventListener("click", async () => {
         await window.pywebview.api.browser_back();
