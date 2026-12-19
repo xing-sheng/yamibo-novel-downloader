@@ -508,7 +508,9 @@ class AppApi:
             webview.FileDialog.OPEN,
             allow_multiple=False,
             file_types=(
-                "背景图片 / 动图 / 视频 (*.jpg;*.jpeg;*.png;*.webp;*.gif;*.apng;*.avif;*.bmp;*.mp4;*.webm)",
+                "背景图片动图视频 (*.jpg;*.jpeg;*.png;*.webp;*.gif;*.apng;*.avif;*.bmp;*.mp4;*.webm)",
+                "图片与动图 (*.jpg;*.jpeg;*.png;*.webp;*.gif;*.apng;*.avif;*.bmp)",
+                "视频壁纸 (*.mp4;*.webm)",
                 "所有文件 (*.*)",
             ),
         )
