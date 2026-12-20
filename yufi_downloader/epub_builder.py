@@ -2,10 +2,97 @@ import html
 import mimetypes
 import os
 import re
+import xml.etree.ElementTree as ET
 import zipfile
 
 from .text_cleaner import dedupe_chapter_title_and_body
 from .utils import clean_filename
+
+
+def extract_existing_epub_assets(epub_path, temp_dir, expected_count=None):
+    """从已有本地 EPUB 中无损提取旧章节文本、旧章插图与封面，供增量追更零网络复用。
+
+    返回 {"chapters": [...], "cover_path": str|None}；若结构不匹配则返回 None。
+    """
+    if not epub_path or not os.path.isfile(epub_path):
+        return None
+    try:
+        with zipfile.ZipFile(epub_path, "r") as zf:
+            names = zf.namelist()
+            chap_entries = []
+            for name in names:
+                m = re.match(r"^OEBPS/Text/chap(\d+)\.xhtml$", name)
+                if m:
+                    chap_entries.append((int(m.group(1)), name))
+            chap_entries.sort(key=lambda x: x[0])
+
+            if expected_count is not None and len(chap_entries) != int(expected_count):
+                return None
+
+            os.makedirs(temp_dir, exist_ok=True)
+
+            # 提取封面图（如有）
+            cover_path = None
+            for name in names:
+                if re.match(r"^OEBPS/Images/cover\.[^/]+$", name, re.IGNORECASE):
+                    dst = os.path.join(temp_dir, os.path.basename(name))
+                    with open(dst, "wb") as out_f:
+                        out_f.write(zf.read(name))
+                    cover_path = dst
+                    break
+
+            chapters = []
+            for _, xhtml_name in chap_entries:
+                root = ET.fromstring(zf.read(xhtml_name))
+                title = ""
+                body_lines = []
+                img_paths = []
+                body_el = None
+                for el in root.iter():
+                    if el.tag.endswith("}body") or el.tag == "body":
+                        body_el = el
+                        break
+                if body_el is not None:
+                    for child in list(body_el):
+                        tag = child.tag.split("}", 1)[-1]
+                        if tag == "h1" and not title:
+                            title = "".join(child.itertext()).strip()
+                        elif tag == "p":
+                            cls = child.get("class") or ""
+                            if "chapter-image" in cls:
+                                for sub in child.iter():
+                                    if sub.tag.split("}", 1)[-1] == "img":
+                                        src = (sub.get("src") or "").replace("\\", "/")
+                                        img_base = os.path.basename(src)
+                                        zip_img = f"OEBPS/Images/{img_base}"
+                                        if img_base and zip_img in names:
+                                            dst = os.path.join(temp_dir, img_base)
+                                            if not os.path.exists(dst):
+                                                with open(dst, "wb") as out_f:
+                                                    out_f.write(zf.read(zip_img))
+                                            img_paths.append(dst)
+                            else:
+                                txt_line = "".join(child.itertext())
+                                if "blank" in cls or txt_line.strip() in ("", "\xa0"):
+                                    body_lines.append("")
+                                else:
+                                    body_lines.append(txt_line.rstrip())
+
+                # 若标题是全楼层兜底生成的「第 N 节」，还原为空标题以便 TXT 不硬塞假标题
+                if re.match(r"^第\s*\d+\s*节$", title):
+                    title = ""
+                chapters.append({
+                    "title": title,
+                    "body": "\n".join(body_lines).strip(),
+                    "images": img_paths,
+                })
+
+            return {
+                "chapters": chapters,
+                "cover_path": cover_path,
+            }
+    except Exception:
+        return None
 
 
 def split_text_for_epub(content):

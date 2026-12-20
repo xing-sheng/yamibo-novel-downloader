@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 
 from .epub_builder import build_epub
 from .error_messages import format_user_error
+from .library import load_local_book_chapters
 from .login import (
     FORUM_BASE_URL,
     ForumLoginRequiredError,
@@ -142,6 +143,7 @@ def extract_novel_posts(soup, author_name, skip_flag):
         if not content_td:
             continue
 
+        pid = (content_td.get("id") or "").replace("postmessage_", "").strip()
         h2_el = post.find("h2")
         h2_text = h2_el.get_text(" ", strip=True) if h2_el else ""
 
@@ -153,6 +155,7 @@ def extract_novel_posts(soup, author_name, skip_flag):
         ch_title, ch_body = infer_post_title_and_body(h2_text, post_content)
         if ch_title or ch_body:
             posts.append({
+                "pid": pid,
                 "title": ch_title,
                 "body": ch_body,
                 "images": [],
@@ -471,39 +474,95 @@ def collect_precise_posts_from_page(session, soup, page_url, toc_items, collecte
     return found_count
 
 
-def build_precise_content_from_toc(session, first_page_soup, first_page_url, toc_items, author_page_url, max_page, save_dir, base_name, export_epub, cancel_event=None):
+def build_precise_content_from_toc(
+    session,
+    first_page_soup,
+    first_page_url,
+    toc_items,
+    author_page_url,
+    max_page,
+    save_dir,
+    base_name,
+    export_epub,
+    cancel_event=None,
+    existing_by_pid=None,
+    start_page=1,
+    cached_last_page_soup=None,
+):
     collected = {}
     collected_images = {}
+    reused_chapters = {}
     total = len(toc_items)
-    update_status(f"当前进度 0/{total}")
 
-    for page in range(1, max_page + 1):
-        check_cancelled(cancel_event)
-        page_url = first_page_url if page == 1 else f"{author_page_url}&page={page}"
-        logger.info(f"扫描作者页第 {page}/{max_page} 页")
-        if page == 1:
-            post_soup = first_page_soup
-            final_url = first_page_url
-        else:
+    # 增量复用：已存在的目录 pid 直接复用本地旧章节与旧图，跳过网络请求
+    if existing_by_pid:
+        for idx, item in enumerate(toc_items):
+            old_ch = existing_by_pid.get(item["pid"])
+            if old_ch is not None:
+                reused_chapters[idx] = old_ch
+                collected[idx] = "__REUSED__"
+                collected_images[idx] = list(old_ch.get("images") or [])
+
+    reused_count = len(reused_chapters)
+    need_fetch_init = total - reused_count
+    if reused_count:
+        logger.info(f"论坛目录增量更新：复用本地 {reused_count}/{total} 章，仅需抓取新增 {need_fetch_init} 章")
+        update_status(f"增量更新：已复用 {reused_count}/{total} 章，抓取新增 {need_fetch_init} 章...")
+    else:
+        update_status(f"当前进度 0/{total}")
+
+    # 1) 先免费利用手头已拉取的页面（第 1 页 soupt 和 末页 cached_last_page_soup），零额外请求！
+    if len(collected) < total and first_page_soup is not None:
+        found_p1 = collect_precise_posts_from_page(
+            session, first_page_soup, first_page_url, toc_items, collected, collected_images, save_dir, base_name, export_epub, cancel_event=cancel_event
+        )
+        if found_p1:
+            logger.info(f"从第 1 页提取到 {found_p1} 个目录楼层，累计 {len(collected)}/{total}")
+            update_status(f"当前进度 {len(collected)}/{total}")
+
+    if len(collected) < total and max_page > 1 and cached_last_page_soup is not None:
+        last_url = f"{author_page_url}&page={max_page}"
+        found_last = collect_precise_posts_from_page(
+            session, cached_last_page_soup, last_url, toc_items, collected, collected_images, save_dir, base_name, export_epub, cancel_event=cancel_event
+        )
+        if found_last:
+            logger.info(f"从已缓存末页（第 {max_page}/{max_page} 页）直接提取到 {found_last} 个目录楼层，累计 {len(collected)}/{total}")
+            update_status(f"当前进度 {len(collected)}/{total}")
+
+    # 2) 若增量模式下只差 ≤ 5 章，直接走 findpost 点对点补抓，跳过扫描中间作者页！
+    remaining_after_cache = total - len(collected)
+    should_scan_pages = remaining_after_cache > 0 and not (reused_count > 0 and remaining_after_cache <= 5)
+
+    if should_scan_pages:
+        scan_start = max(2, min(max_page, int(start_page or 1))) if reused_count > 0 else 2
+        if reused_count > 0 and scan_start > 2:
+            logger.info(f"增量扫描跳过前 {scan_start - 1} 页，从第 {scan_start}/{max_page} 页开始扫描")
+        for page in range(scan_start, max_page + 1):
+            if len(collected) >= total:
+                break
+            if page == max_page and cached_last_page_soup is not None:
+                continue
+            check_cancelled(cancel_event)
+            page_url = f"{author_page_url}&page={page}"
+            logger.info(f"扫描作者页第 {page}/{max_page} 页")
             sleep(random.uniform(0.15, 0.35))
             check_cancelled(cancel_event)
             post_soup, final_url = _fetch_forum_soup(
                 session, page_url, referer=author_page_url, cancel_event=cancel_event, label=f"作者页第 {page}/{max_page} 页"
             )
+            found_count = collect_precise_posts_from_page(
+                session, post_soup, final_url, toc_items, collected, collected_images, save_dir, base_name, export_epub, cancel_event=cancel_event
+            )
+            if found_count:
+                logger.info(f"当前页面提取到 {found_count} 个目录楼层，累计 {len(collected)}/{total}")
+                update_status(f"当前进度 {len(collected)}/{total}")
 
-        found_count = collect_precise_posts_from_page(
-            session, post_soup, final_url, toc_items, collected, collected_images, save_dir, base_name, export_epub, cancel_event=cancel_event
-        )
-        if found_count:
-            logger.info(f"当前页面提取到 {found_count} 个目录楼层，累计 {len(collected)}/{total}")
-            update_status(f"当前进度 {len(collected)}/{total}")
-
-        if len(collected) >= total:
-            logger.info("所有目录楼层已收集完毕，提前结束作者页扫描")
-            break
+            if len(collected) >= total:
+                logger.info("所有目录楼层已收集完毕，提前结束作者页扫描")
+                break
 
     if len(collected) < total:
-        logger.info(f"作者页扫描后仍缺少 {total - len(collected)} 个目录项，按目录链接补抓")
+        logger.info(f"仍有 {total - len(collected)} 个目录项未收集，按目录链接点对点补抓")
         for idx, item in enumerate(toc_items, 1):
             check_cancelled(cancel_event)
             item_index = idx - 1
@@ -527,6 +586,15 @@ def build_precise_content_from_toc(session, first_page_soup, first_page_url, toc
 
     chapters = []
     for idx, item in enumerate(toc_items):
+        if idx in reused_chapters:
+            old_ch = reused_chapters[idx]
+            chapters.append({
+                "pid": item["pid"],
+                "title": old_ch.get("title") or item["title"] or f"第 {len(chapters) + 1} 章",
+                "body": old_ch.get("body") or "",
+                "images": list(old_ch.get("images") or []),
+            })
+            continue
         chapter_text = collected.get(idx, "")
         if not chapter_text:
             logger.warning(f"目录项未抓到正文，已跳过：{item['title']} (pid={item['pid']})")
@@ -534,12 +602,13 @@ def build_precise_content_from_toc(session, first_page_soup, first_page_url, toc
         raw_title = item["title"] or f"第 {len(chapters) + 1} 章"
         final_title, final_body = dedupe_chapter_title_and_body(raw_title, chapter_text)
         chapters.append({
+            "pid": item["pid"],
             "title": final_title or raw_title,
             "body": final_body,
             "images": collected_images.get(idx, []),
         })
 
-    return chapters
+    return chapters, reused_count
 
 
 def get_max_page(soup):
@@ -728,6 +797,8 @@ def handle_forum_url(
     skip_toc_detection=False,
     cancel_event=None,
     expected_signature="",
+    prev_sync_state=None,
+    prev_files=None,
 ):
     """纯 HTTP + 持久化 Cookie 抓取百合会论坛文章（零浏览器弹窗、零 WebDriver、不保存明文密码）。
 
@@ -808,27 +879,80 @@ def handle_forum_url(
                 }
             logger.info(f"检测到《{title}》有新内容，开始增量/全量重新抓取...")
 
-        if export_epub:
-            check_cancelled(cancel_event)
-            cover_url = extract_cover_image_url_from_first_author_post(soupt, author)
-            if cover_url:
-                cover_image_path = _download_forum_image(
-                    session,
-                    cover_url,
-                    first_final_url,
-                    os.path.join(save_dir, "_epub_covers"),
-                    f"{base_name}_cover",
-                    "EPUB封面",
+        # 尝试从本地已有文件加载旧章节与旧封面，用于真·增量追更
+        reused_cover_path = None
+        existing_toc_by_pid = None
+        existing_full_chapters = None
+        existing_full_pids = None
+        prev_last_page = 1
+        reuse_dir = os.path.join(save_dir, "_epub_reuse")
+        if isinstance(prev_sync_state, dict) and prev_files:
+            prev_mode = prev_sync_state.get("mode")
+            prev_keys = prev_sync_state.get("chapter_keys") or []
+            prev_last_page = max(1, int(prev_sync_state.get("last_max_page") or 1))
+            if toc_items and prev_mode == "forum_toc" and prev_keys:
+                old_chaps, old_cov = load_local_book_chapters(
+                    prev_files, len(prev_keys), reuse_dir, need_epub_assets=export_epub
                 )
+                if old_chaps and len(old_chaps) == len(prev_keys):
+                    cand_map = {str(k): ch for k, ch in zip(prev_keys, old_chaps)}
+                    if any(item["pid"] in cand_map for item in toc_items):
+                        existing_toc_by_pid = cand_map
+                        reused_cover_path = old_cov
+            elif not toc_items and prev_mode == "forum_full" and prev_keys:
+                old_chaps, old_cov = load_local_book_chapters(
+                    prev_files, len(prev_keys), reuse_dir, need_epub_assets=export_epub
+                )
+                if old_chaps and len(old_chaps) == len(prev_keys):
+                    existing_full_chapters = old_chaps
+                    existing_full_pids = [str(k) for k in prev_keys]
+                    reused_cover_path = old_cov
 
+        if export_epub:
+            if reused_cover_path and os.path.isfile(reused_cover_path):
+                cover_image_path = reused_cover_path
+                logger.info("增量更新：已直接复用本地旧 EPUB 封面")
+            else:
+                check_cancelled(cancel_event)
+                cover_url = extract_cover_image_url_from_first_author_post(soupt, author)
+                if cover_url:
+                    cover_image_path = _download_forum_image(
+                        session,
+                        cover_url,
+                        first_final_url,
+                        os.path.join(save_dir, "_epub_covers"),
+                        f"{base_name}_cover",
+                        "EPUB封面",
+                    )
+
+        reused_count = 0
+        sync_state = None
         if toc_items:
             logger.info(f"智能识别到正文目录 {len(toc_items)} 项，启用 pid 精确下载模式")
-            update_status(f"检测到目录，开始高速抓取 {len(toc_items)} 章...")
-            chapters = build_precise_content_from_toc(
-                session, soupt, first_final_url, toc_items, author_page_base, max_page, save_dir, base_name, export_epub, cancel_event=cancel_event
+            if not existing_toc_by_pid:
+                update_status(f"检测到目录，开始高速抓取 {len(toc_items)} 章...")
+            chapters, reused_count = build_precise_content_from_toc(
+                session,
+                soupt,
+                first_final_url,
+                toc_items,
+                author_page_base,
+                max_page,
+                save_dir,
+                base_name,
+                export_epub,
+                cancel_event=cancel_event,
+                existing_by_pid=existing_toc_by_pid,
+                start_page=prev_last_page,
+                cached_last_page_soup=cached_last_page_soup,
             )
             if not chapters:
                 raise Exception("检测到目录，但没有成功提取到任何章节正文")
+            sync_state = {
+                "mode": "forum_toc",
+                "chapter_keys": [str(c.get("pid") or "") for c in chapters],
+                "last_max_page": int(max_page),
+            }
             if not remote_signature:
                 if max_page > 1 and cached_last_page_soup is None:
                     try:
@@ -841,6 +965,58 @@ def handle_forum_url(
                         )
                     except Exception:
                         cached_last_page_soup = None
+                remote_signature = _compute_forum_remote_signature(title, max_page, toc_items, cached_last_page_soup)
+        elif existing_full_chapters and existing_full_pids:
+            # 全楼层模式增量更新：直接从上次末页往后扫，跳过前面全部旧页！
+            scan_start = max(1, min(max_page, prev_last_page))
+            logger.info(
+                f"启用全楼层增量更新：跳过前 {scan_start - 1} 页，复用本地 {len(existing_full_chapters)} 节，从第 {scan_start}/{max_page} 页开始扫描"
+            )
+            chapters = [
+                {
+                    "pid": pid,
+                    "title": ch.get("title") or "",
+                    "body": ch.get("body") or "",
+                    "images": list(ch.get("images") or []),
+                }
+                for pid, ch in zip(existing_full_pids, existing_full_chapters)
+            ]
+            reused_count = len(chapters)
+            old_pid_set = set(existing_full_pids)
+            last_old_pid = existing_full_pids[-1]
+
+            for page_idx in range(scan_start, max_page + 1):
+                check_cancelled(cancel_event)
+                update_status(f"增量扫描第 {page_idx}/{max_page} 页...")
+                if page_idx == 1:
+                    page_soup = soupt
+                elif page_idx == max_page and cached_last_page_soup is not None:
+                    page_soup = cached_last_page_soup
+                else:
+                    sleep(random.uniform(0.15, 0.35))
+                    check_cancelled(cancel_event)
+                    page_soup, _ = _fetch_forum_soup(
+                        session, f"{author_page_base}&page={page_idx}", referer=author_page_base, cancel_event=cancel_event, label=f"作者页第 {page_idx}/{max_page} 页"
+                    )
+                    if page_idx == max_page:
+                        cached_last_page_soup = page_soup
+
+                for post_ch in extract_novel_posts(page_soup, author, False):
+                    p_pid = str(post_ch.get("pid") or "")
+                    if p_pid and p_pid == last_old_pid:
+                        # 作者若原地编辑续写了末层，同步更新这一层
+                        chapters[-1] = post_ch
+                    elif not p_pid or p_pid not in old_pid_set:
+                        chapters.append(post_ch)
+                        if p_pid:
+                            old_pid_set.add(p_pid)
+
+            sync_state = {
+                "mode": "forum_full",
+                "chapter_keys": [str(c.get("pid") or "") for c in chapters],
+                "last_max_page": int(max_page),
+            }
+            if not remote_signature:
                 remote_signature = _compute_forum_remote_signature(title, max_page, toc_items, cached_last_page_soup)
         else:
             logger.info(f"按作者全部楼层抓取，共 {max_page} 页")
@@ -862,6 +1038,11 @@ def handle_forum_url(
                 chapters.extend(extract_novel_posts(next_soup, author, False))
             if not chapters:
                 raise Exception("未提取到任何作者正文楼层")
+            sync_state = {
+                "mode": "forum_full",
+                "chapter_keys": [str(c.get("pid") or "") for c in chapters],
+                "last_max_page": int(max_page),
+            }
             if not remote_signature:
                 remote_signature = _compute_forum_remote_signature(title, max_page, toc_items, cached_last_page_soup)
 
@@ -882,12 +1063,17 @@ def handle_forum_url(
                 chapters=chapters,
                 cover_image_path=cover_image_path,
             )
-            cleanup_epub_temp_dirs(save_dir)
             saved_files.append(epub_path)
+        cleanup_epub_temp_dirs(save_dir)
 
         elapsed = time.time() - start_time
-        logger.info(f"保存成功（耗时 {elapsed:.1f}s）：{', '.join(saved_files)}")
-        update_status(f"下载完成（用时 {elapsed:.1f}s），已保存！")
+        added_count = max(0, len(chapters) - reused_count)
+        if reused_count > 0:
+            logger.info(f"增量更新成功（耗时 {elapsed:.1f}s，复用 {reused_count} 章、新增 {added_count} 章）：{', '.join(saved_files)}")
+            update_status(f"增量更新完成（复用 {reused_count} / 新增 {added_count}，耗时 {elapsed:.1f}s）")
+        else:
+            logger.info(f"保存成功（耗时 {elapsed:.1f}s）：{', '.join(saved_files)}")
+            update_status(f"下载完成（用时 {elapsed:.1f}s），已保存！")
         return {
             "up_to_date": False,
             "title": title,
@@ -895,6 +1081,8 @@ def handle_forum_url(
             "saved_files": saved_files,
             "chapter_count": len(chapters) if toc_items else None,
             "remote_signature": remote_signature,
+            "sync_state": sync_state,
+            "reused_count": reused_count,
         }
 
     except (ForumLoginRequiredError, DownloadCancelledError):

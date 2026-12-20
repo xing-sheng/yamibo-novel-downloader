@@ -10,13 +10,15 @@ import sys
 import threading
 import time
 
+from .epub_builder import extract_existing_epub_assets
+from .text_cleaner import parse_chapters_from_txt
 from .utils import get_data_file_path
 
 logger = logging.getLogger(__name__)
 
 LIBRARY_FILE = "library.json"
 BOOK_EXTENSIONS = {".txt", ".epub"}
-IGNORED_DIRS = {"_epub_covers", "_epub_images"}
+IGNORED_DIRS = {"_epub_covers", "_epub_images", "_epub_reuse"}
 INVALID_FOLDER_CHARS_RE = re.compile(r'[\\/:*?"<>|]')
 
 _lib_lock = threading.Lock()
@@ -505,10 +507,11 @@ def reveal_in_explorer(save_dir, rel_path):
     return {"ok": True}
 
 
-def get_recorded_signature(target_dir, source_url, old_abs_paths=None):
-    """查询某本书在当前目录下上次记录的远端内容指纹，用于点击「更新」时先判断是否需要重下。"""
+def get_recorded_book_state(target_dir, source_url, old_abs_paths=None):
+    """查询某本书上次记录的远端指纹、增量同步状态（chapter_keys / last_max_page）及本地文件路径。"""
+    empty = {"remote_signature": "", "sync_state": None, "files": []}
     if not source_url or not target_dir:
-        return ""
+        return empty
     target_dir_norm = _norm_abs(target_dir)
     old_norms = {_norm_abs(p) for p in (old_abs_paths or []) if p}
     with _lib_lock:
@@ -516,15 +519,56 @@ def get_recorded_signature(target_dir, source_url, old_abs_paths=None):
         for rec in index_data.get("records", []):
             if rec.get("source_url") != source_url:
                 continue
-            sig = (rec.get("remote_signature") or "").strip()
-            if not sig:
-                continue
-            rec_files = [os.path.abspath(fp) for fp in (rec.get("files") or [])]
+            rec_files = [os.path.abspath(fp) for fp in (rec.get("files") or []) if fp and os.path.isfile(fp)]
+            matched = False
             if old_norms and any(_norm_abs(fp) in old_norms for fp in rec_files):
-                return sig
-            if any(_norm_abs(os.path.dirname(fp)) == target_dir_norm for fp in rec_files):
-                return sig
-    return ""
+                matched = True
+            elif any(_norm_abs(os.path.dirname(fp)) == target_dir_norm for fp in rec_files):
+                matched = True
+            if matched:
+                same_dir_files = [fp for fp in rec_files if _norm_abs(os.path.dirname(fp)) == target_dir_norm]
+                return {
+                    "remote_signature": (rec.get("remote_signature") or "").strip(),
+                    "sync_state": rec.get("sync_state") if isinstance(rec.get("sync_state"), dict) else None,
+                    "files": same_dir_files or [os.path.abspath(p) for p in (old_abs_paths or []) if p and os.path.isfile(p)],
+                }
+    return empty
+
+
+def get_recorded_signature(target_dir, source_url, old_abs_paths=None):
+    """查询某本书在当前目录下上次记录的远端内容指纹，用于点击「更新」时先判断是否需要重下。"""
+    return get_recorded_book_state(target_dir, source_url, old_abs_paths=old_abs_paths).get("remote_signature", "")
+
+
+def load_local_book_chapters(old_files, expected_count, temp_reuse_dir, need_epub_assets=False):
+    """从已有本地 TXT / EPUB 还原旧章节列表（与旧 EPUB 封面、旧章插图），用于零网络增量复用。
+
+    返回 (chapters_list | None, cover_path | None)。若本地章节数与 expected_count 不一致返回 (None, None)。
+    """
+    if not old_files or not expected_count or int(expected_count) <= 0:
+        return None, None
+
+    txt_path = next((p for p in old_files if p.lower().endswith(".txt") and os.path.isfile(p)), None)
+    epub_path = next((p for p in old_files if p.lower().endswith(".epub") and os.path.isfile(p)), None)
+
+    txt_chapters = parse_chapters_from_txt(txt_path, expected_count=expected_count) if txt_path else None
+    epub_assets = None
+    if epub_path and (need_epub_assets or txt_chapters is None):
+        epub_assets = extract_existing_epub_assets(epub_path, temp_reuse_dir, expected_count=expected_count)
+
+    cover_path = epub_assets.get("cover_path") if epub_assets else None
+    epub_chapters = epub_assets.get("chapters") if epub_assets else None
+
+    if txt_chapters is not None:
+        if epub_chapters is not None and len(epub_chapters) == len(txt_chapters):
+            for idx, ch in enumerate(txt_chapters):
+                ch["images"] = list(epub_chapters[idx].get("images") or [])
+        return txt_chapters, cover_path
+
+    if epub_chapters is not None:
+        return epub_chapters, cover_path
+
+    return None, None
 
 
 def record_download(
@@ -537,6 +581,7 @@ def record_download(
     chapter_count=None,
     replace_old_paths=None,
     remote_signature="",
+    sync_state=None,
 ):
     """记录本次下载元数据；若是追更/重下且作者改了标题，自动用新文件名替换旧文件。"""
     clean_saved = [os.path.abspath(p) for p in (saved_paths or []) if p and os.path.isfile(p)]
@@ -593,6 +638,10 @@ def record_download(
                 matched_rec["chapter_count"] = chapter_count
             if remote_signature:
                 matched_rec["remote_signature"] = remote_signature
+            elif remote_signature == "":
+                matched_rec["remote_signature"] = ""
+            if isinstance(sync_state, dict):
+                matched_rec["sync_state"] = sync_state
             matched_rec["downloaded_at"] = now_ts
             matched_rec["files"] = other_dir_files + clean_saved
         else:
@@ -600,7 +649,7 @@ def record_download(
             for rec in records:
                 rec["files"] = [fp for fp in (rec.get("files") or []) if _norm_abs(fp) not in saved_norms]
             records = [r for r in records if r.get("files")]
-            records.append({
+            new_rec = {
                 "source_url": source_url or "",
                 "site_kind": site_kind or "",
                 "title": title or "",
@@ -609,7 +658,10 @@ def record_download(
                 "remote_signature": remote_signature or "",
                 "downloaded_at": now_ts,
                 "files": clean_saved,
-            })
+            }
+            if isinstance(sync_state, dict):
+                new_rec["sync_state"] = sync_state
+            records.append(new_rec)
 
         index_data["records"] = records
         _save_index_unlocked(index_data)

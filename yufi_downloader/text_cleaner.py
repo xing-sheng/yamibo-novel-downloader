@@ -1,8 +1,12 @@
 from difflib import SequenceMatcher
+import os
 import re
 from bs4 import Comment, NavigableString, Tag
 
-TXT_CHAPTER_SEPARATOR = "\n\n\n─────\n\n\n"
+TXT_CHAPTER_SEPARATOR = "\n\n\n────────  ❀  ────────\n\n\n"
+_TXT_SPLIT_RE = re.compile(
+    r"\n{2,}(?:────────\s+❀\s+────────|─{3,}|={20,})\n{2,}"
+)
 
 CHAPTER_TITLE_HINT_RE = re.compile(
     r"(第\s*[0-9零一二三四五六七八九十百千万两]+\s*[章话节回卷篇幕部]"
@@ -382,3 +386,42 @@ def format_novel_txt(book_title, author, chapters):
     if header_lines:
         return "\n".join(header_lines) + "\n"
     return (body_text + "\n") if body_text else ""
+
+
+def parse_chapters_from_txt(txt_path, expected_count=None):
+    """从已有本地 TXT 文件无损还原结构化章节列表，供增量追更复用旧章节。
+
+    若文件不存在或还原出的章节数与 expected_count 不一致，返回 None 以触发安全全量兜底。
+    """
+    if not txt_path or not os.path.isfile(txt_path):
+        return None
+    try:
+        with open(txt_path, "r", encoding="utf-8") as f:
+            raw = f.read()
+    except OSError:
+        return None
+
+    text = raw.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return None
+
+    # 剥离极简书头：《书名》\n[作者：xxx]\n\n\n
+    m_hdr = re.match(r"^《[^\n]+》(?:\n作者：[^\n]+)?\n{3,}", text)
+    if m_hdr:
+        text = text[m_hdr.end():]
+
+    parts = [p.strip() for p in _TXT_SPLIT_RE.split(text) if p.strip()]
+    if expected_count is not None and len(parts) != int(expected_count):
+        return None
+
+    chapters = []
+    for part in parts:
+        if "\n\n" in part:
+            first, rest = part.split("\n\n", 1)
+            first_clean = first.strip()
+            if first_clean and "\n" not in first_clean and len(first_clean) <= 85:
+                chapters.append({"title": first_clean, "body": rest.strip(), "images": []})
+                continue
+        chapters.append({"title": "", "body": part, "images": []})
+
+    return chapters

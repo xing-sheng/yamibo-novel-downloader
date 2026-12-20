@@ -313,6 +313,7 @@ def fetch_chapter_content(
             logger.info(f"新站章节下载完成：{chapter_idx}/{total_chapters} {final_title}")
             return {
                 "index": chapter_idx - 1,
+                "url": url,
                 "title": final_title,
                 "book_title": book_title,
                 "body": final_body,

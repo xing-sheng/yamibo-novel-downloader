@@ -25,7 +25,9 @@ from .library import (
     create_folder as lib_create_folder,
     delete_books as lib_delete_books,
     delete_folder as lib_delete_folder,
+    get_recorded_book_state as lib_get_recorded_book_state,
     get_recorded_signature as lib_get_recorded_signature,
+    load_local_book_chapters as lib_load_local_book_chapters,
     move_books as lib_move_books,
     open_book_file as lib_open_book_file,
     record_download as lib_record_download,
@@ -897,8 +899,13 @@ class AppApi:
         export_epub = ("epub" in ext_set) if ext_set else bool(self._config.get("output_epub", False))
         skip_toc = bool(self._config.get("skip_toc_detection", False))
         expected_sig = ""
+        prev_sync_state = None
+        prev_files = []
         if old_abs_paths and all(os.path.isfile(p) for p in old_abs_paths):
-            expected_sig = lib_get_recorded_signature(target_dir, url, old_abs_paths=old_abs_paths)
+            rec_state = lib_get_recorded_book_state(target_dir, url, old_abs_paths=old_abs_paths)
+            expected_sig = rec_state.get("remote_signature", "")
+            prev_sync_state = rec_state.get("sync_state")
+            prev_files = rec_state.get("files") or old_abs_paths
 
         with self._lock:
             if self._download_thread and self._download_thread.is_alive():
@@ -916,6 +923,8 @@ class AppApi:
                 "skip_toc_detection": skip_toc,
                 "replace_old_paths": old_abs_paths,
                 "expected_signature": expected_sig,
+                "prev_sync_state": prev_sync_state,
+                "prev_files": prev_files,
                 "book_label": (payload.get("title") or "").strip(),
             }
             self._download_thread = threading.Thread(
@@ -985,6 +994,8 @@ class AppApi:
         skip_toc = task["skip_toc_detection"]
         replace_old_paths = task.get("replace_old_paths")
         expected_signature = (task.get("expected_signature") or "").strip()
+        prev_sync_state = task.get("prev_sync_state")
+        prev_files = task.get("prev_files") or []
         book_label = (task.get("book_label") or "").strip()
         need_builtin_login = False
 
@@ -1008,11 +1019,65 @@ class AppApi:
                     logger.info(f"检查更新：{name_hint}章节无变化（共 {len(chapters)} 章），跳过下载")
                     update_status(f"{name_hint}已是最新（共 {len(chapters)} 章），无需更新")
                     return
+
                 os.makedirs(save_dir, exist_ok=True)
-                chapter_results, failed_chapters = fetch_chapters_concurrently(
-                    chapters, max_workers=NEW_SITE_MAX_WORKERS, cancel_event=self._cancel_event
-                )
+                old_by_url = {}
+                reused_cover_path = None
+                if isinstance(prev_sync_state, dict) and prev_sync_state.get("mode") == "new_site" and prev_files:
+                    old_keys = prev_sync_state.get("chapter_keys") or []
+                    if old_keys:
+                        old_chaps, old_cov = lib_load_local_book_chapters(
+                            prev_files,
+                            len(old_keys),
+                            os.path.join(save_dir, "_epub_reuse"),
+                            need_epub_assets=export_epub,
+                        )
+                        if old_chaps and len(old_chaps) == len(old_keys):
+                            cand_map = {str(k): ch for k, ch in zip(old_keys, old_chaps)}
+                            if any(c["url"] in cand_map for c in chapters):
+                                old_by_url = cand_map
+                                reused_cover_path = old_cov
+
+                reused_count = 0
+                if old_by_url:
+                    missing_chapters = [c for c in chapters if c["url"] not in old_by_url]
+                    reused_count = len(chapters) - len(missing_chapters)
+                    logger.info(
+                        f"新站启用增量更新：复用本地 {reused_count}/{len(chapters)} 章，仅需抓取新增/缺失 {len(missing_chapters)} 章"
+                    )
+                    if missing_chapters:
+                        update_status(f"增量更新：已复用 {reused_count} 章，抓取新增 {len(missing_chapters)} 章...")
+                        fetched_results, failed_chapters = fetch_chapters_concurrently(
+                            missing_chapters, max_workers=NEW_SITE_MAX_WORKERS, cancel_event=self._cancel_event
+                        )
+                    else:
+                        fetched_results, failed_chapters = [], []
+
+                    fetched_by_url = {item["url"]: item for item in fetched_results if item.get("url")}
+                    chapter_results = []
+                    for idx, ch in enumerate(chapters):
+                        c_url = ch["url"]
+                        if c_url in old_by_url:
+                            old_ch = old_by_url[c_url]
+                            chapter_results.append({
+                                "index": idx,
+                                "url": c_url,
+                                "title": old_ch.get("title") or ch.get("title") or f"章节{idx + 1}",
+                                "book_title": "",
+                                "body": old_ch.get("body") or "",
+                                "images": list(old_ch.get("images") or []),
+                            })
+                        elif c_url in fetched_by_url:
+                            new_ch = fetched_by_url[c_url]
+                            new_ch["index"] = idx
+                            chapter_results.append(new_ch)
+                else:
+                    chapter_results, failed_chapters = fetch_chapters_concurrently(
+                        chapters, max_workers=NEW_SITE_MAX_WORKERS, cancel_event=self._cancel_event
+                    )
+
                 if not chapter_results:
+                    cleanup_epub_temp_dirs(save_dir)
                     update_status("章节下载失败", "red")
                     show_error("下载失败", "所有章节均下载失败，请检查网络连接或稍后重试（详情见 crawl_log.log）。")
                     return
@@ -1033,9 +1098,13 @@ class AppApi:
 
                 if export_epub:
                     epub_path = os.path.join(save_dir, f"{clean_filename(book_title)}.epub")
-                    cover_image_path = download_cover_from_url(
-                        index_info.get("cover_url", ""), target_url, save_dir, book_title
-                    )
+                    if reused_cover_path and os.path.isfile(reused_cover_path):
+                        cover_image_path = reused_cover_path
+                        logger.info("新站增量更新：已直接复用本地旧 EPUB 封面")
+                    else:
+                        cover_image_path = download_cover_from_url(
+                            index_info.get("cover_url", ""), target_url, save_dir, book_title
+                        )
                     build_epub(
                         book_title,
                         author,
@@ -1043,9 +1112,13 @@ class AppApi:
                         chapters=chapter_results,
                         cover_image_path=cover_image_path,
                     )
-                    cleanup_epub_temp_dirs(save_dir)
                     saved_files.append(epub_path)
+                cleanup_epub_temp_dirs(save_dir)
 
+                new_sync_state = {
+                    "mode": "new_site",
+                    "chapter_keys": [item.get("url", "") for item in chapter_results if item.get("url")],
+                }
                 lib_record_download(
                     target_dir=save_dir,
                     source_url=target_url,
@@ -1056,6 +1129,7 @@ class AppApi:
                     chapter_count=len(chapter_results),
                     replace_old_paths=replace_old_paths,
                     remote_signature=new_site_sig if not failed_chapters else "",
+                    sync_state=new_sync_state,
                 )
                 notify_library_updated()
                 if failed_chapters:
@@ -1066,8 +1140,12 @@ class AppApi:
                     update_status(f"下载完成（{len(failed_chapters)} 章失败，详见日志）", "orange")
                     show_info(
                         "部分章节抓取失败",
-                        f"已保存成功抓取的 {len(chapter_results)}/{len(chapters)} 章。\n\n以下章节重试 3 次后仍失败：\n{failed_names}\n\n可稍后在书库点击「更新」重新补全。",
+                        f"已保存成功抓取的 {len(chapter_results)}/{len(chapters)} 章。\n\n以下章节重试 3 次后仍失败：\n{failed_names}\n\n可稍后在书库点击「更新」自动只补全缺失章节。",
                     )
+                elif reused_count > 0:
+                    added_n = max(0, len(chapter_results) - reused_count)
+                    logger.info(f"新站增量更新成功：复用 {reused_count} 章、新增 {added_n} 章")
+                    update_status(f"增量更新完成（复用 {reused_count} 章 / 新增 {added_n} 章）")
                 else:
                     update_status("下载完成！")
 
@@ -1081,6 +1159,8 @@ class AppApi:
                         skip_toc,
                         cancel_event=self._cancel_event,
                         expected_signature=expected_signature,
+                        prev_sync_state=prev_sync_state,
+                        prev_files=prev_files,
                     )
                     if isinstance(forum_res, dict) and not forum_res.get("up_to_date") and forum_res.get("saved_files"):
                         lib_record_download(
@@ -1093,6 +1173,7 @@ class AppApi:
                             chapter_count=forum_res.get("chapter_count"),
                             replace_old_paths=replace_old_paths,
                             remote_signature=forum_res.get("remote_signature", ""),
+                            sync_state=forum_res.get("sync_state"),
                         )
                         notify_library_updated()
                 except ForumLoginRequiredError as login_err:

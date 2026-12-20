@@ -100,7 +100,7 @@ def clean_filename(filename):
 
 
 def cleanup_epub_temp_dirs(save_dir):
-    for dirname in ("_epub_images", "_epub_covers"):
+    for dirname in ("_epub_images", "_epub_covers", "_epub_reuse"):
         path = os.path.join(save_dir, dirname)
         if os.path.isdir(path):
             try:
