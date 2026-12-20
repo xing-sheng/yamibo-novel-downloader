@@ -5,6 +5,7 @@ import random
 import re
 import threading
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urljoin
 
@@ -25,10 +26,17 @@ class NewSiteRateLimitedError(Exception):
     """新站返回 HTTP 405/429 触发防刷限流时抛出，避免继续高频请求延长冷却。"""
 
 
-class _GlobalRateLimiter:
-    """跨线程全局平滑限速器 + 405/429 自适应冷却熔断器。"""
+# 跨下载任务共享的 31 秒滑动窗口时间戳队列，防止连下多本新站小说叠加撞上 85次/30秒 防火墙阈值
+_GLOBAL_WINDOW_LOCK = threading.Lock()
+_GLOBAL_REQ_TIMESTAMPS = deque()
+_WINDOW_SECONDS = 31.0
+_WINDOW_MAX_REQUESTS = 76
 
-    def __init__(self, min_interval=0.55, max_interval=0.80, max_rate_limit_hits=4):
+
+class _GlobalRateLimiter:
+    """跨线程全局平滑限速器 + 31秒滑动窗口保护 + 405/429 自适应冷却熔断器。"""
+
+    def __init__(self, min_interval=0.16, max_interval=0.23, max_rate_limit_hits=4):
         self._lock = threading.Lock()
         self._min_interval = float(min_interval)
         self._max_interval = float(max_interval)
@@ -45,17 +53,27 @@ class _GlobalRateLimiter:
     def wait(self, cancel_event=None):
         while True:
             check_cancelled(cancel_event)
+            wait_s = 0.0
             with self._lock:
                 if self._tripped:
                     raise NewSiteRateLimitedError(
                         "新站触发了访问频率限制（HTTP 405/429），已自动停止请求以防延长冷却。"
                     )
                 now = time.monotonic()
-                if now >= self._next_allowed:
-                    gap = random.uniform(self._min_interval, self._max_interval)
-                    self._next_allowed = now + gap
-                    return
-                wait_s = self._next_allowed - now
+                if now < self._next_allowed:
+                    wait_s = self._next_allowed - now
+                else:
+                    with _GLOBAL_WINDOW_LOCK:
+                        cutoff = now - _WINDOW_SECONDS
+                        while _GLOBAL_REQ_TIMESTAMPS and _GLOBAL_REQ_TIMESTAMPS[0] <= cutoff:
+                            _GLOBAL_REQ_TIMESTAMPS.popleft()
+                        if len(_GLOBAL_REQ_TIMESTAMPS) >= _WINDOW_MAX_REQUESTS:
+                            wait_s = (_GLOBAL_REQ_TIMESTAMPS[0] + _WINDOW_SECONDS) - now + 0.05
+                        else:
+                            _GLOBAL_REQ_TIMESTAMPS.append(now)
+                            gap = random.uniform(self._min_interval, self._max_interval)
+                            self._next_allowed = now + gap
+                            return
             time.sleep(min(0.2, max(0.02, wait_s)))
 
     def on_success(self):
@@ -313,16 +331,16 @@ def fetch_chapter_content(
 
 
 def fetch_chapters_concurrently(chapters, max_workers=4, cancel_event=None):
-    """全局限速并发抓取新站章节，防 405/429 熔断保护，返回 (成功章节列表, 失败章节列表)。"""
+    """全局限速并发抓取新站章节（76次/31秒滑动窗口 + 405/429 熔断保护），返回 (成功章节列表, 失败章节列表)。"""
     results = []
     failed = []
     total = len(chapters)
     completed = 0
-    # 高速且平稳：中短篇约 5.5 次/秒，长篇（>60章）约 4.2 次/秒；触发 405 自动冷却并自适应降速
-    if total > 60:
-        limiter = _GlobalRateLimiter(min_interval=0.19, max_interval=0.28, max_rate_limit_hits=4)
+    # 76 章以内全速约 5 次/秒（50 章约 10 秒）；超过 76 章由 31 秒滑动窗口平滑卡在新站 85次/30秒 防火墙红线内
+    if total > 76:
+        limiter = _GlobalRateLimiter(min_interval=0.34, max_interval=0.44, max_rate_limit_hits=4)
     else:
-        limiter = _GlobalRateLimiter(min_interval=0.14, max_interval=0.21, max_rate_limit_hits=4)
+        limiter = _GlobalRateLimiter(min_interval=0.16, max_interval=0.23, max_rate_limit_hits=4)
 
     update_status(f"当前进度 0/{total}")
     rate_limit_err = None
