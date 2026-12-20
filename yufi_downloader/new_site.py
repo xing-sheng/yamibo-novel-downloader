@@ -26,11 +26,77 @@ class NewSiteRateLimitedError(Exception):
     """新站返回 HTTP 405/429 触发防刷限流时抛出，避免继续高频请求延长冷却。"""
 
 
-# 跨下载任务共享的 31 秒滑动窗口时间戳队列，留 10 次余量避免与内置浏览叠加撞上 85次/30秒 防火墙阈值
+# 跨下载任务共享的 31 秒滑动窗口时间戳队列，留 15 次余量避免与内置浏览叠加撞上限流阈值
 _GLOBAL_WINDOW_LOCK = threading.Lock()
 _GLOBAL_REQ_TIMESTAMPS = deque()
 _WINDOW_SECONDS = 31.0
-_WINDOW_MAX_REQUESTS = 75
+_WINDOW_MAX_REQUESTS = 70
+
+# 从内置 WebView2 同步的新站正常会话 Cookie（内存共享，不落盘明文密码）
+_NEW_SITE_COOKIES_LOCK = threading.Lock()
+_NEW_SITE_COOKIES = {}
+_NEW_SITE_COOKIES_VERSION = 0
+
+
+def update_new_site_cookies(cookie_map):
+    """更新从内置浏览器同步过来的 www.yamibo.com 会话 Cookie。"""
+    global _NEW_SITE_COOKIES, _NEW_SITE_COOKIES_VERSION
+    if not isinstance(cookie_map, dict):
+        return False
+    cleaned = {
+        str(k).strip(): str(v)
+        for k, v in cookie_map.items()
+        if str(k or "").strip()
+    }
+    if not cleaned:
+        return False
+    with _NEW_SITE_COOKIES_LOCK:
+        if cleaned == _NEW_SITE_COOKIES:
+            return False
+        _NEW_SITE_COOKIES = cleaned
+        _NEW_SITE_COOKIES_VERSION += 1
+        return True
+
+
+def get_new_site_cookies():
+    with _NEW_SITE_COOKIES_LOCK:
+        return dict(_NEW_SITE_COOKIES)
+
+
+def _acquire_global_window_slot(cancel_event=None):
+    """让目录页、封面页等单次请求也计入同一个 31 秒全局滑动窗口。"""
+    while True:
+        check_cancelled(cancel_event)
+        wait_s = 0.0
+        with _GLOBAL_WINDOW_LOCK:
+            now = time.monotonic()
+            cutoff = now - _WINDOW_SECONDS
+            while _GLOBAL_REQ_TIMESTAMPS and _GLOBAL_REQ_TIMESTAMPS[0] <= cutoff:
+                _GLOBAL_REQ_TIMESTAMPS.popleft()
+            if len(_GLOBAL_REQ_TIMESTAMPS) >= _WINDOW_MAX_REQUESTS:
+                wait_s = (_GLOBAL_REQ_TIMESTAMPS[0] + _WINDOW_SECONDS) - now + 0.05
+            else:
+                _GLOBAL_REQ_TIMESTAMPS.append(now)
+                return
+        time.sleep(min(0.2, max(0.02, wait_s)))
+
+
+def _format_rate_limit_diag(response):
+    """提取 405/429 响应头与简短正文摘要，便于排查是哪一层限流规则触发。"""
+    parts = [f"status={response.status_code}"]
+    for key in ("Server", "Via", "X-Cache", "EagleId", "CF-Ray", "Retry-After", "Content-Type"):
+        val = (response.headers.get(key) or "").strip()
+        if val:
+            parts.append(f"{key}={val}")
+    try:
+        snippet = re.sub(r"\s+", " ", (response.text or "")).strip()
+        if len(snippet) > 180:
+            snippet = snippet[:180] + "..."
+        if snippet:
+            parts.append(f"body={snippet}")
+    except Exception:
+        pass
+    return " | ".join(parts)
 
 
 class _GlobalRateLimiter:
@@ -127,6 +193,16 @@ def _get_thread_session():
         sess = requests.Session()
         sess.headers.update(get_new_site_headers())
         _thread_local.session = sess
+        _thread_local.cookie_version = -1
+
+    with _NEW_SITE_COOKIES_LOCK:
+        cur_ver = _NEW_SITE_COOKIES_VERSION
+        cur_cookies = dict(_NEW_SITE_COOKIES) if cur_ver != getattr(_thread_local, "cookie_version", -1) else None
+
+    if cur_cookies is not None:
+        for name, val in cur_cookies.items():
+            sess.cookies.set(name, val, domain="www.yamibo.com", path="/")
+        _thread_local.cookie_version = cur_ver
     return sess
 
 
@@ -164,13 +240,15 @@ def _extract_new_site_cover_url(soup):
     return urljoin(NEW_SITE_BASE_URL, src) if src else ""
 
 
-def get_novel_index_info(url):
+def get_novel_index_info(url, cancel_event=None):
     """单次请求新站目录页，同时提取书名、作者、封面地址与章节列表。"""
     update_status("正在获取小说信息与章节链接...")
+    _acquire_global_window_slot(cancel_event=cancel_event)
     session = _get_thread_session()
-    response = session.get(url, headers=get_new_site_headers(), timeout=15)
+    response = session.get(url, headers=get_new_site_headers(referer="https://www.yamibo.com/site/novel"), timeout=15)
     logger.info(f"新站目录页状态码：{response.status_code}")
     if response.status_code in (405, 429):
+        logger.warning(f"新站目录页限流响应详情：{_format_rate_limit_diag(response)}")
         raise NewSiteRateLimitedError(
             f"新站目录页返回 HTTP {response.status_code}（触发访问频率限制），请等待 2～5 分钟后再试。"
         )
@@ -208,16 +286,19 @@ def get_chapter_links(url):
     return get_novel_index_info(url)["chapters"]
 
 
-def download_cover_from_url(cover_url, referer_url, save_dir, book_title):
+def download_cover_from_url(cover_url, referer_url, save_dir, book_title, cancel_event=None):
     if not cover_url:
         return None
     try:
+        _acquire_global_window_slot(cancel_event=cancel_event)
         session = _get_thread_session()
         image_response = session.get(
             cover_url,
             headers=get_new_site_headers(referer=referer_url or NEW_SITE_BASE_URL),
             timeout=20,
         )
+        if image_response.status_code in (405, 429):
+            logger.warning(f"新站封面限流响应详情：{_format_rate_limit_diag(image_response)}")
         image_response.raise_for_status()
 
         content_type = image_response.headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
@@ -255,10 +336,12 @@ def fetch_chapter_content(
     retries=3,
     cancel_event=None,
     rate_limiter=None,
+    referer_url=None,
 ):
     chapter_title = chapter.get("title") or f"章节{chapter_idx}"
     url = chapter["url"]
     backoff_delays = (1.2, 2.5)
+    effective_referer = (referer_url or "").strip() or "https://www.yamibo.com/"
 
     for attempt in range(1, retries + 1):
         check_cancelled(cancel_event)
@@ -270,13 +353,13 @@ def fetch_chapter_content(
 
         try:
             session = _get_thread_session()
-            req_headers = get_new_site_headers(referer="https://www.yamibo.com/")
+            req_headers = get_new_site_headers(referer=effective_referer)
             if attempt > 1:
                 req_headers["Connection"] = "close"
             response = session.get(url, headers=req_headers, timeout=(10, 20))
             if response.status_code in (405, 429):
                 logger.warning(
-                    f"新站触发限流 HTTP {response.status_code}：{chapter_idx}/{total_chapters} {chapter_title} 第{attempt}/{retries}次"
+                    f"新站触发限流 HTTP {response.status_code}：{chapter_idx}/{total_chapters} {chapter_title} 第{attempt}/{retries}次 | {_format_rate_limit_diag(response)}"
                 )
                 if rate_limiter is not None:
                     tripped, cooldown = rate_limiter.on_rate_limited(response.status_code)
@@ -331,22 +414,19 @@ def fetch_chapter_content(
     return None
 
 
-def fetch_chapters_concurrently(chapters, max_workers=4, cancel_event=None):
-    """全局限速并发抓取新站章节（75次/31秒滑动窗口 + 405/429 熔断保护），返回 (成功章节列表, 失败章节列表)。"""
+def fetch_chapters_concurrently(chapters, max_workers=3, cancel_event=None, referer_url=None):
+    """全局平滑限速并发抓取新站章节（约 2.9 次/秒 + 70次/31秒滑动窗口 + 405/429 熔断保护），返回 (成功章节列表, 失败章节列表)。"""
     results = []
     failed = []
     total = len(chapters)
     completed = 0
-    # 75 章以内全速约 5 次/秒（50 章约 10 秒）；超过 75 章按约 2.5 次/秒配合 75次/31秒 窗口（留 10 次余量）
-    if total > 75:
-        limiter = _GlobalRateLimiter(min_interval=0.35, max_interval=0.44, max_rate_limit_hits=4)
-    else:
-        limiter = _GlobalRateLimiter(min_interval=0.16, max_interval=0.23, max_rate_limit_hits=4)
+    # 取消短书高速爆发通道，所有章节数统一走约 2.9 次/秒平滑节拍，并受 70次/31秒全局窗口约束
+    limiter = _GlobalRateLimiter(min_interval=0.30, max_interval=0.38, max_rate_limit_hits=4)
 
     update_status(f"当前进度 0/{total}")
     rate_limit_err = None
 
-    with ThreadPoolExecutor(max_workers=max(1, int(max_workers or 4))) as executor:
+    with ThreadPoolExecutor(max_workers=max(1, int(max_workers or 3))) as executor:
         future_map = {
             executor.submit(
                 fetch_chapter_content,
@@ -356,6 +436,7 @@ def fetch_chapters_concurrently(chapters, max_workers=4, cancel_event=None):
                 3,
                 cancel_event,
                 limiter,
+                referer_url,
             ): (idx, chapter)
             for idx, chapter in enumerate(chapters)
         }

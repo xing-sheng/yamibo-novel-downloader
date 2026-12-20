@@ -54,6 +54,7 @@ from .new_site import (
     download_cover_from_url,
     fetch_chapters_concurrently,
     get_novel_index_info,
+    update_new_site_cookies,
 )
 from .text_cleaner import format_novel_txt
 from .ui_bridge import (
@@ -397,6 +398,7 @@ class AppApi:
             window,
             on_url_change=self._on_browser_url_change,
             on_cookies_ready=self._on_browser_cookies_ready,
+            on_new_site_cookies_ready=self._on_new_site_cookies_ready,
             on_state_change=self._on_browser_state_change,
         )
 
@@ -413,6 +415,10 @@ class AppApi:
             self._remember_browser_url(new_url)
         site_kind, _ = parse_yamibo_target(new_url)
         notify_browser_url(new_url, kind=site_kind or "", downloadable=bool(site_kind))
+
+    def _on_new_site_cookies_ready(self, cookie_map):
+        if update_new_site_cookies(cookie_map):
+            logger.info(f"已从内置浏览器同步新站会话 Cookie（共 {len(cookie_map)} 项）")
 
     def _on_browser_cookies_ready(self, cookie_map):
         if not has_auth_cookie(cookie_map):
@@ -1002,7 +1008,9 @@ class AppApi:
         try:
             site_kind, target_url = parse_yamibo_target(url)
             if site_kind == "new_site":
-                index_info = get_novel_index_info(target_url)
+                if self._browser_panel:
+                    self._browser_panel.sync_new_site_cookies(wait_timeout=0.5)
+                index_info = get_novel_index_info(target_url, cancel_event=self._cancel_event)
                 chapters = index_info["chapters"]
                 if not chapters:
                     update_status("未找到章节", "red")
@@ -1048,7 +1056,10 @@ class AppApi:
                     if missing_chapters:
                         update_status(f"增量更新：已复用 {reused_count} 章，抓取新增 {len(missing_chapters)} 章...")
                         fetched_results, failed_chapters = fetch_chapters_concurrently(
-                            missing_chapters, max_workers=NEW_SITE_MAX_WORKERS, cancel_event=self._cancel_event
+                            missing_chapters,
+                            max_workers=NEW_SITE_MAX_WORKERS,
+                            cancel_event=self._cancel_event,
+                            referer_url=target_url,
                         )
                     else:
                         fetched_results, failed_chapters = [], []
@@ -1073,7 +1084,10 @@ class AppApi:
                             chapter_results.append(new_ch)
                 else:
                     chapter_results, failed_chapters = fetch_chapters_concurrently(
-                        chapters, max_workers=NEW_SITE_MAX_WORKERS, cancel_event=self._cancel_event
+                        chapters,
+                        max_workers=NEW_SITE_MAX_WORKERS,
+                        cancel_event=self._cancel_event,
+                        referer_url=target_url,
                     )
 
                 if not chapter_results:
@@ -1103,7 +1117,11 @@ class AppApi:
                         logger.info("新站增量更新：已直接复用本地旧 EPUB 封面")
                     else:
                         cover_image_path = download_cover_from_url(
-                            index_info.get("cover_url", ""), target_url, save_dir, book_title
+                            index_info.get("cover_url", ""),
+                            target_url,
+                            save_dir,
+                            book_title,
+                            cancel_event=self._cancel_event,
                         )
                     build_epub(
                         book_title,
@@ -1299,6 +1317,8 @@ def main():
             api._logged_in = ok
             api._logged_user = logged_user if ok else ""
             notify_login_state(ok, api._logged_user)
+            if api._browser_panel:
+                api._browser_panel.sync_new_site_cookies(wait_timeout=0)
 
         threading.Thread(target=_check_cookie, daemon=True).start()
 

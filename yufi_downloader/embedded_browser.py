@@ -154,10 +154,18 @@ class EmbeddedBrowserPanel:
       切换站点时仅切换显隐，零刷新、完整保留滚动位置与各自独立的前进/后退历史；下方固定保留下载器控制栏。
     """
 
-    def __init__(self, pywebview_window, on_url_change=None, on_cookies_ready=None, on_state_change=None):
+    def __init__(
+        self,
+        pywebview_window,
+        on_url_change=None,
+        on_cookies_ready=None,
+        on_new_site_cookies_ready=None,
+        on_state_change=None,
+    ):
         self._window = pywebview_window
         self._on_url_change = on_url_change
         self._on_cookies_ready = on_cookies_ready
+        self._on_new_site_cookies_ready = on_new_site_cookies_ready
         self._on_state_change = on_state_change
 
         self._lock = threading.Lock()
@@ -948,6 +956,63 @@ class EmbeddedBrowserPanel:
                     pass
         self._run_on_ui(_ui_clear)
 
+    def sync_new_site_cookies(self, wait_timeout=0.5):
+        """从共享 WebView2 CookieManager 读取 www.yamibo.com 正常会话 Cookie 并通知回调。"""
+        if os.name != "nt" or self._on_new_site_cookies_ready is None:
+            return False
+        done = threading.Event()
+        got_any = {"ok": False}
+
+        def _ui_sync():
+            try:
+                from System import Action
+                from System.Collections.Generic import List
+                from System.Threading.Tasks import Task, TaskScheduler
+                from Microsoft.Web.WebView2.Core import CoreWebView2Cookie
+
+                form, ui_wv = self._get_form_and_ui_wv()
+                if form is None or ui_wv is None:
+                    done.set()
+                    return
+                cm = None
+                for t in self._tabs.values():
+                    if t["wv"] is not None and t["wv"].CoreWebView2 is not None:
+                        cm = t["wv"].CoreWebView2.CookieManager
+                        break
+                if cm is None and ui_wv.CoreWebView2 is not None:
+                    cm = ui_wv.CoreWebView2.CookieManager
+                if cm is None:
+                    done.set()
+                    return
+
+                scheduler = TaskScheduler.FromCurrentSynchronizationContext()
+
+                def _on_got_new_site(task):
+                    try:
+                        cookie_map = {}
+                        for c in task.Result:
+                            cookie_map[str(c.Name)] = str(c.Value)
+                        if cookie_map:
+                            got_any["ok"] = True
+                            self._on_new_site_cookies_ready(cookie_map)
+                    except Exception as e:
+                        logger.debug(f"提取新站 Cookie 跳过：{e}")
+                    finally:
+                        done.set()
+
+                cm.GetCookiesAsync("https://www.yamibo.com").ContinueWith(
+                    Action[Task[List[CoreWebView2Cookie]]](_on_got_new_site),
+                    scheduler,
+                )
+            except Exception as e:
+                logger.debug(f"同步新站 Cookie 失败：{e}")
+                done.set()
+
+        self._run_on_ui(_ui_sync)
+        if wait_timeout and wait_timeout > 0:
+            done.wait(timeout=float(wait_timeout))
+        return got_any["ok"]
+
     def _extract_cookies_async(self, bwv):
         if bwv is None or bwv.CoreWebView2 is None:
             return
@@ -974,5 +1039,26 @@ class EmbeddedBrowserPanel:
                 Action[Task[List[CoreWebView2Cookie]]](_on_got_cookies),
                 scheduler,
             )
+
+            if self._on_new_site_cookies_ready:
+                def _on_got_new_site_cookies(task):
+                    try:
+                        cookie_list = task.Result
+                        cookie_map = {}
+                        for c in cookie_list:
+                            cookie_map[str(c.Name)] = str(c.Value)
+                        if cookie_map:
+                            threading.Thread(
+                                target=self._on_new_site_cookies_ready,
+                                args=(cookie_map,),
+                                daemon=True,
+                            ).start()
+                    except Exception as e:
+                        logger.debug(f"提取新站 Cookie 跳过：{e}")
+
+                bwv.CoreWebView2.CookieManager.GetCookiesAsync("https://www.yamibo.com").ContinueWith(
+                    Action[Task[List[CoreWebView2Cookie]]](_on_got_new_site_cookies),
+                    scheduler,
+                )
         except Exception as e:
             logger.debug(f"调用 CookieManager 失败：{e}")
