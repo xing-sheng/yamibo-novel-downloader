@@ -72,9 +72,9 @@ class _GlobalRateLimiter:
                 self._tripped = True
                 return True, 0.0
             # 自适应放慢节奏，并让全部线程立刻冷却
-            self._min_interval = min(1.8, self._min_interval * 1.40)
-            self._max_interval = min(2.4, self._max_interval * 1.40)
-            cooldown = 6.0 if hits == 1 else (12.0 if hits == 2 else 20.0)
+            self._min_interval = min(1.8, self._min_interval * 1.45)
+            self._max_interval = min(2.4, self._max_interval * 1.45)
+            cooldown = 5.0 if hits == 1 else (10.0 if hits == 2 else 18.0)
             target = time.monotonic() + cooldown
             if target > self._next_allowed:
                 self._next_allowed = target
@@ -312,22 +312,22 @@ def fetch_chapter_content(
     return None
 
 
-def fetch_chapters_concurrently(chapters, max_workers=3, cancel_event=None):
+def fetch_chapters_concurrently(chapters, max_workers=4, cancel_event=None):
     """全局限速并发抓取新站章节，防 405/429 熔断保护，返回 (成功章节列表, 失败章节列表)。"""
     results = []
     failed = []
     total = len(chapters)
     completed = 0
-    # 兼顾速度与防 405：中短篇约 3.2 次/秒，长篇（>60章）约 2.5 次/秒；触发 405 自动冷却降速
+    # 高速且平稳：中短篇约 5.5 次/秒，长篇（>60章）约 4.2 次/秒；触发 405 自动冷却并自适应降速
     if total > 60:
-        limiter = _GlobalRateLimiter(min_interval=0.33, max_interval=0.46, max_rate_limit_hits=4)
+        limiter = _GlobalRateLimiter(min_interval=0.19, max_interval=0.28, max_rate_limit_hits=4)
     else:
-        limiter = _GlobalRateLimiter(min_interval=0.25, max_interval=0.36, max_rate_limit_hits=4)
+        limiter = _GlobalRateLimiter(min_interval=0.14, max_interval=0.21, max_rate_limit_hits=4)
 
     update_status(f"当前进度 0/{total}")
     rate_limit_err = None
 
-    with ThreadPoolExecutor(max_workers=max(1, int(max_workers or 3))) as executor:
+    with ThreadPoolExecutor(max_workers=max(1, int(max_workers or 4))) as executor:
         future_map = {
             executor.submit(
                 fetch_chapter_content,
