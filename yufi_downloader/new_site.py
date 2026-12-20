@@ -26,11 +26,11 @@ class NewSiteRateLimitedError(Exception):
     """新站返回 HTTP 405/429 触发防刷限流时抛出，避免继续高频请求延长冷却。"""
 
 
-# 跨下载任务共享的 31 秒滑动窗口时间戳队列，防止连下多本新站小说叠加撞上 85次/30秒 防火墙阈值
+# 跨下载任务共享的 32 秒滑动窗口时间戳队列，留出充裕余量避免与内置浏览叠加撞上 85次/30秒 防火墙阈值
 _GLOBAL_WINDOW_LOCK = threading.Lock()
 _GLOBAL_REQ_TIMESTAMPS = deque()
-_WINDOW_SECONDS = 31.0
-_WINDOW_MAX_REQUESTS = 76
+_WINDOW_SECONDS = 32.0
+_WINDOW_MAX_REQUESTS = 65
 
 
 class _GlobalRateLimiter:
@@ -331,16 +331,16 @@ def fetch_chapter_content(
 
 
 def fetch_chapters_concurrently(chapters, max_workers=4, cancel_event=None):
-    """全局限速并发抓取新站章节（76次/31秒滑动窗口 + 405/429 熔断保护），返回 (成功章节列表, 失败章节列表)。"""
+    """全局限速并发抓取新站章节（65次/32秒滑动窗口 + 405/429 熔断保护），返回 (成功章节列表, 失败章节列表)。"""
     results = []
     failed = []
     total = len(chapters)
     completed = 0
-    # 76 章以内全速约 5 次/秒（50 章约 10 秒）；超过 76 章由 31 秒滑动窗口平滑卡在新站 85次/30秒 防火墙红线内
-    if total > 76:
-        limiter = _GlobalRateLimiter(min_interval=0.34, max_interval=0.44, max_rate_limit_hits=4)
+    # 65 章以内全速约 4.5 次/秒（50 章约 11 秒）；超过 65 章按约 2.15 次/秒配合 65次/32秒 窗口留足余量
+    if total > 65:
+        limiter = _GlobalRateLimiter(min_interval=0.40, max_interval=0.52, max_rate_limit_hits=4)
     else:
-        limiter = _GlobalRateLimiter(min_interval=0.16, max_interval=0.23, max_rate_limit_hits=4)
+        limiter = _GlobalRateLimiter(min_interval=0.18, max_interval=0.26, max_rate_limit_hits=4)
 
     update_status(f"当前进度 0/{total}")
     rate_limit_err = None
