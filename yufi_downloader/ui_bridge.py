@@ -1,6 +1,7 @@
 import datetime
 import json
 import logging
+import queue
 import threading
 import uuid
 
@@ -13,24 +14,49 @@ _state_lock = threading.Lock()
 _log_history = []
 _last_status = {"text": "等待开始", "color": "green"}
 _task_running = False
+_event_queue = queue.Queue()
+_event_worker_started = False
+_event_worker_lock = threading.Lock()
+
+
+def _ensure_event_worker():
+    global _event_worker_started
+    if _event_worker_started:
+        return
+    with _event_worker_lock:
+        if _event_worker_started:
+            return
+        _event_worker_started = True
+
+        def _loop():
+            while True:
+                win, event_type, js = _event_queue.get()
+                try:
+                    if win is not None:
+                        win.evaluate_js(js)
+                except Exception as e:
+                    logger.debug(f"emit_event({event_type}) skipped: {e}")
+                finally:
+                    _event_queue.task_done()
+
+        threading.Thread(target=_loop, name="ui-event-dispatcher", daemon=True).start()
 
 
 def bind_web_window(window):
     global _web_window
     _web_window = window
+    _ensure_event_worker()
 
 
 def emit_event(event_type, payload=None):
-    """线程安全地向前端 WebView 推送事件。"""
+    """线程安全、非阻塞地向前端 WebView 推送事件（严禁在 WinForms UI 线程同步调用 evaluate_js 导致死锁）。"""
     win = _web_window
     if win is None:
         return
+    _ensure_event_worker()
     data = {"type": event_type, **(payload or {})}
     js = f"window.__onBackendEvent && window.__onBackendEvent({json.dumps(data, ensure_ascii=False)})"
-    try:
-        win.evaluate_js(js)
-    except Exception as e:
-        logger.debug(f"emit_event({event_type}) skipped: {e}")
+    _event_queue.put((win, event_type, js))
 
 
 def update_status(text, color="green"):

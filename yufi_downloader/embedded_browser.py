@@ -957,11 +957,12 @@ class EmbeddedBrowserPanel:
         self._run_on_ui(_ui_clear)
 
     def sync_new_site_cookies(self, wait_timeout=0.5):
-        """从共享 WebView2 CookieManager 读取 www.yamibo.com 正常会话 Cookie 并通知回调。"""
+        """从共享 WebView2 CookieManager 读取 www.yamibo.com 正常会话 Cookie 并通知回调（回调绝不在 UI 线程执行）。"""
         if os.name != "nt" or self._on_new_site_cookies_ready is None:
             return False
         done = threading.Event()
-        got_any = {"ok": False}
+        wait_mode = bool(wait_timeout and wait_timeout > 0)
+        box = {"cookies": None}
 
         def _ui_sync():
             try:
@@ -993,8 +994,13 @@ class EmbeddedBrowserPanel:
                         for c in task.Result:
                             cookie_map[str(c.Name)] = str(c.Value)
                         if cookie_map:
-                            got_any["ok"] = True
-                            self._on_new_site_cookies_ready(cookie_map)
+                            box["cookies"] = cookie_map
+                            if not wait_mode:
+                                threading.Thread(
+                                    target=self._on_new_site_cookies_ready,
+                                    args=(cookie_map,),
+                                    daemon=True,
+                                ).start()
                     except Exception as e:
                         logger.debug(f"提取新站 Cookie 跳过：{e}")
                     finally:
@@ -1009,9 +1015,12 @@ class EmbeddedBrowserPanel:
                 done.set()
 
         self._run_on_ui(_ui_sync)
-        if wait_timeout and wait_timeout > 0:
+        if wait_mode:
             done.wait(timeout=float(wait_timeout))
-        return got_any["ok"]
+            if box["cookies"]:
+                self._on_new_site_cookies_ready(box["cookies"])
+                return True
+        return bool(box["cookies"])
 
     def _extract_cookies_async(self, bwv):
         if bwv is None or bwv.CoreWebView2 is None:
